@@ -829,19 +829,21 @@ class DualMomentumKellyCTASleeveStrategy(SleeveBlendStrategy):
 class DualMomentumKellyHedgeSleeveStrategy(SleeveBlendStrategy):
     """D4：70% 凯利门槛8%进取 + 30% 反脆弱
 
-    ⚠️ 反脆弱主仓也是双动量，日收益相关约 0.89，分散有限。
-    卫星仓位带 5% OTM 月 put（成本按 30% 仓位折算 0.09%/月）。
-    回测拼盘：+114% / −19.1% / 夏普 0.83 —— 收益高主要来自重复下注双动量，不是对冲。
+    ⚠️ 2026-10-26 修正：原实现 `use_bs_cost=False` + `hedge_monthly_cost=0.0009`，
+    但引擎的赔付是按**100% 名义本金**算的（5% OTM put 公允价约 0.53%/月，20% 波动率）。
+    等于「用 30% 仓位的价格买了 100% 仓位的保险」，成本被低估约 6 倍，8.6% 是假的。
+    现改为 `use_bs_cost=True`（按 BS 公允价收费），真实表现约 5%。**不可实盘。**
+
+    另一条独立问题：反脆弱主仓也是双动量，日收益相关约 0.89，分散有限。
     """
 
     name = "凯利·70/30 反脆弱"
-    description = "70% 凯利门槛8%（k=0.7）+ 30% 反脆弱（相关0.89，分散有限）"
+    description = "70% 凯利门槛8% + 30% 反脆弱；对冲按 BS 公允价收费（修正后约 5%，不可实盘）"
 
-    # 对冲只作用在 30% 卫星仓位：成本 0.3%/月 × 0.3 ≈ 0.09%/月
-    hedge_monthly_cost: float = 0.0009
+    hedge_monthly_cost: float = 0.0053   # 备用固定成本（BS 模式下不使用）
     hedge_otm_threshold: float = 0.05
     hedge_vol: float = 0.20
-    use_bs_cost: bool = False
+    use_bs_cost: bool = True
 
     def _leg_a(self) -> BaseStrategy:
         leg = DualMomentumKellyFilterStrategy()
@@ -1390,17 +1392,39 @@ class StockMomentumGrowthStrategy(BaseStrategy):
     def get_all_symbols(self) -> List[str]:
         return list(self.full_universe.keys())
 
-    def _defense_leg(self, sliced: Dict[str, pd.Series]) -> Dict[str, float]:
-        """SPY 12M>0 → QQQ，否则 SHY；历史不足持 SHY"""
+    def _defense_leg(self, sliced: Dict[str, object]) -> Dict[str, float]:
+        """SPY 12M>0 → QQQ，否则 SHY；历史不足持 SHY。
+
+        sliced 里的值既可以是 pd.Series，也可以是 numpy 数组（回测提速路径）。
+        """
         spy = sliced.get("SPY")
         qqq = sliced.get("QQQ")
         shy = sliced.get("SHY")
         if spy is None or len(spy) < 252 or qqq is None:
             return {"SHY": self.defense_budget} if shy is not None else {}
-        ret = spy.iloc[-1] / spy.iloc[-252] - 1
+        arr = np.asarray(spy, dtype=float)
+        ret = arr[-1] / arr[-252] - 1
         if ret > 0:
             return {"QQQ": self.defense_budget}
         return {"SHY": self.defense_budget} if shy is not None else {}
+
+    def _weights_from_returns(
+        self, returns: Dict[str, float], defense: Dict[str, float]
+    ) -> Dict[str, float]:
+        """选股/配权唯一实现：3M 动量 top_n + 动量加权（w∝涨幅，clip 单票顶不回补）。"""
+        weights: Dict[str, float] = {}
+        if returns:
+            ranked = sorted(returns.items(), key=lambda x: x[1], reverse=True)[: self.top_n]
+            total_ret = sum(r for _, r in ranked)
+            if total_ret > 0:
+                for s, r in ranked:
+                    w = self.stock_budget * r / total_ret
+                    if w > self.per_name_cap:
+                        w = self.per_name_cap
+                    weights[s] = w
+        for s, w in defense.items():
+            weights[s] = weights.get(s, 0.0) + w
+        return {s: w for s, w in weights.items() if w > 1e-6}
 
     def generate_weights(
         self,
@@ -1420,23 +1444,8 @@ class StockMomentumGrowthStrategy(BaseStrategy):
             if ret > 0:
                 returns[symbol] = ret
 
-        weights: Dict[str, float] = {}
-
-        if returns:
-            ranked = sorted(returns.items(), key=lambda x: x[1], reverse=True)[: self.top_n]
-            # 动量加权：w ∝ 3M 涨幅，归一到 stock_budget，clip 单票顶后不回补
-            total_ret = sum(r for _, r in ranked)
-            if total_ret > 0:
-                for s, r in ranked:
-                    w = self.stock_budget * r / total_ret
-                    if w > self.per_name_cap:
-                        w = self.per_name_cap
-                    weights[s] = w
-
-        for s, w in self._defense_leg(sliced).items():
-            weights[s] = weights.get(s, 0.0) + w
-
-        return {s: w for s, w in weights.items() if w > 1e-6}
+        # 动量加权：w ∝ 3M 涨幅，归一到 stock_budget，clip 单票顶后不回补
+        return self._weights_from_returns(returns, self._defense_leg(sliced))
 
 
 class BuyHoldStrategy(BaseStrategy):
@@ -1462,6 +1471,40 @@ class BuyHoldStrategy(BaseStrategy):
         close = sliced.get(self.symbol)
         if close is None or len(close) == 0:
             return {}
+        return {self.symbol: 1.0}
+
+
+class QQQTimingStrategy(BuyHoldStrategy):
+    """QQQ + SPY 12M 择时（生产，2026-10 起）
+
+    逻辑只有两条：
+    - SPY 过去 252 个交易日涨幅 > 0 → 100% QQQ
+    - 否则 → 100% SHY（1-3 年美债）
+
+    为什么用它：在修正后的真实 S&P 成分池上，个股动量（6M top5 + 择时）2006-2026 只有
+    6.5%/−38%，而这条两行规则是 9.8%/−32%（Calmar 0.31 vs 0.17）。动量在大盘股上没有超额。
+    """
+
+    name = "QQQ+择时"
+    description = "SPY 12M>0 满仓 QQQ，否则满仓 SHY；2006-2026 实测 9.8%/−32%"
+    category = "趋势动量"
+    symbol = "QQQ"
+    defense_symbol = "SHY"
+
+    def get_all_symbols(self) -> List[str]:
+        return [self.symbol, "SPY", self.defense_symbol]
+
+    def generate_weights(
+        self,
+        current_date: pd.Timestamp,
+        all_data: Dict[str, pd.DataFrame],
+        lookback_days: int = 252,
+    ) -> Dict[str, float]:
+        spy = all_data.get("SPY")
+        if spy is not None and len(spy) >= 252:
+            close = np.asarray(spy["close"], dtype=float)
+            if close[-252] > 0 and close[-1] / close[-252] - 1 <= 0:
+                return {self.defense_symbol: 1.0}
         return {self.symbol: 1.0}
 
 
