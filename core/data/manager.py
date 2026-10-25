@@ -14,6 +14,13 @@ from .storage import DataStorage, DB_PATH
 
 logger = logging.getLogger(__name__)
 
+
+def _mask_key(msg: str) -> str:
+    """把异常/日志里的 apikey 替换成 ***（密钥不进日志是红线）"""
+    import re
+
+    return re.sub(r"(apikey=)[^&\s]+", r"\1***", str(msg))
+
 # Snapshot 路径（git 追踪的便携式数据库副本）
 SNAPSHOT_PATH = DB_PATH.parent / "market_pulse_snapshot.db"
 
@@ -137,7 +144,8 @@ class DataManager:
                 results[symbol] = count
                 logger.info(f"获取个股 {symbol} 成功，写入 {count} 条")
             except Exception as e:
-                logger.error(f"获取个股 {symbol} 失败: {e}")
+                # 密钥红线：requests 的异常串里带完整 URL（含 apikey），必须脱敏
+                logger.error(f"获取个股 {symbol} 失败: {_mask_key(str(e))}")
                 results[symbol] = 0
         return results
 

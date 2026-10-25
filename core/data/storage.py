@@ -1,5 +1,6 @@
 """SQLite 存储层 - 数据持久化"""
 
+import logging
 import sqlite3
 from pathlib import Path
 from datetime import datetime
@@ -9,6 +10,8 @@ import pandas as pd
 
 # 数据库路径
 DB_PATH = Path(__file__).parent.parent.parent / "data" / "market_pulse.db"
+
+logger = logging.getLogger(__name__)
 
 
 class DataStorage:
@@ -106,8 +109,23 @@ class DataStorage:
 
         Returns:
             DataFrame
+
+        口径（2026-10）：
+        - 黑名单 symbol（core.data.config.BLACKLIST_SYMBOLS）直接返回空，避免脏数据进策略
+        - 丢弃 close <= 0 的行：akshare 退市后会用 0 价把序列"续"上，导致引擎的
+          真退市清仓永远不触发、持仓当天被记 −100%。真退市的 −100% 由
+          PITUniverse.apply_terminal_events 在内存里补零 bar，不依赖库里的 0 价
         """
-        query = "SELECT date, open, high, low, close, volume FROM price_daily WHERE symbol = ?"
+        from core.data.config import BLACKLIST_SYMBOLS
+
+        if symbol.upper() in BLACKLIST_SYMBOLS:
+            logger.warning("symbol %s 在黑名单里，返回空数据", symbol)
+            return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
+
+        query = (
+            "SELECT date, open, high, low, close, volume FROM price_daily "
+            "WHERE symbol = ? AND close > 0"
+        )
         params: list = [symbol]
 
         if start_date:

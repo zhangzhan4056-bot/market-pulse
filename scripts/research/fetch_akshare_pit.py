@@ -1,4 +1,11 @@
-"""点时回测补数 · akshare 源（TD 429 时的主路径）
+"""点时回测补数 · akshare 源（TD 429 时的兜底路径）
+
+⚠️ **不要用 akshare 覆盖已有 Twelve Data 数据的 symbol**（2026-10 事故）：
+akshare 是无复权价，且 2005-2008 有整段缺数、退市后还有 0 价尾部。一旦它的全史
+upsert 覆盖了 TD 的复权行，同一只票的动量会被拆股假跳变打断（TSLA 2020-08-31
+−77.5%），生产回测直接失真。本脚本默认拒绝覆盖有 TD 数据的 symbol；
+要覆盖必须显式 `--overwrite`，且覆盖后应立刻用
+`scripts/research/repull_twelvedata.py` 重拉。
 
 - stock_us_daily 无复权价，与 Twelve Data 口径一致（SPY 重叠日 ratio≈1.0）
 - META 拼接：FB（至 2022-06-08）+ META（2022-06-09 起）。FB 代码 2022-06 后是另一家公司
@@ -118,12 +125,31 @@ def fetch_cash_synth() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def source_counts(symbol: str) -> dict:
+    """库里该 symbol 各来源的行数。"""
+    import sqlite3
+
+    from core.data.storage import DB_PATH
+
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute(
+            "SELECT source, COUNT(*) FROM price_daily WHERE symbol = ? GROUP BY source",
+            (symbol,),
+        ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--only", default="")
     ap.add_argument("--cash", action="store_true", help="只补 SHY_SYNTH")
     ap.add_argument("--sleep", type=float, default=0.15, help="两次 akshare 之间秒数")
+    ap.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="允许 akshare 覆盖已存在 Twelve Data 数据的 symbol（危险，默认拒绝）",
+    )
     args = ap.parse_args()
 
     storage = DataStorage()
@@ -170,6 +196,16 @@ def main() -> int:
 
     for i, (s, chunks) in enumerate(by_sym.items(), 1):
         print(f"[{i}/{len(by_sym)}] {s}", flush=True)
+        if not args.overwrite:
+            counts = source_counts(s)
+            n_td = counts.get("twelvedata", 0)
+            if n_td > 0:
+                print(
+                    f"  SKIP 已有 {n_td} 行 twelvedata，拒绝 akshare 覆盖"
+                    f"（混源会打断拆股复权；真要用加 --overwrite）",
+                    flush=True,
+                )
+                continue
         try:
             df = fetch_stitched(s) if s in TICKER_STITCH else fetch_akshare(s)
         except Exception as e:

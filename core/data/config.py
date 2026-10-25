@@ -183,6 +183,11 @@ STRATEGY_UNIVERSE = {
 # 现金代理：策略未配满的仓位买入短债，不再闲置 0% 收益
 CASH_PROXY = "SHY"
 
+# 数据黑名单：akshare 映射错误/无法修复的 symbol，读库时直接返回空
+# SGP（Schering-Plough）2009 年已并入 MRK，akshare 2010-2026 返回的是别的标的
+# （价格 0~1049、40 次零/正价切换），进池会污染选股
+BLACKLIST_SYMBOLS = {"SGP"}
+
 # 关注持仓（用于风险预警的特别监控）
 WATCHED_HOLDINGS = {
     # 美股板块

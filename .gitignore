@@ -17,6 +17,8 @@ data/*.sqlite
 data/target_weights/
 data/.last_monthly_report
 data/live_trades.csv
+data/live_flows.csv
+data/live/
 
 # 环境变量
 .env
@@ -43,3 +45,17 @@ scripts/sweep_results.csv
 # 工作敏感/无关文档（不入库）
 未开户用户敏感度标签体系.xlsx
 docs/预流失*
+
+# 数据质量/实验产物（本机可复现，不入库）
+data/research/quality/
+data/research/runs/
+data/research/repull_state.json
+data/research/repull_manifest.jsonl
+
+# 大体量研究产物 / 本机状态（不入库）
+data/research/fundamentals/
+data/research/backup/
+data/research/universe/backup_*/
+data/.last_timing_signal.json
+data/research/backfill_state.json
+data/sweep_growth*.csv
