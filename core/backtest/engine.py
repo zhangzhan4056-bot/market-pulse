@@ -121,6 +121,7 @@ class BacktestEngine:
         dd_restore: Optional[float] = None,
         dd_brake_intraday: bool = False,
         delist_stale_days: Optional[int] = None,
+        pass_full_data: bool = False,
     ) -> BacktestResult:
         """执行单个策略的回测
 
@@ -144,6 +145,9 @@ class BacktestEngine:
             dd_restore: 恢复阈值。None=再平衡日直接按当前 DD 定档；
                 给负值（如 -0.05）=已减仓后需 DD 收窄到该值以内才允许提高风险档
             dd_brake_intraday: True=月内每日检查紧急减仓；False=只在再平衡日评估
+            pass_full_data: True=不再每次调仓复制「≤T」的 DataFrame，直接把全量数据交给
+                策略，由策略自己按日期切片（策略需实现 prepare()/自行保证无前视）。
+                600+ 只 × 300+ 次调仓时，光这一步 boolean mask 就要几分钟
 
         Returns:
             BacktestResult 回测结果
@@ -266,6 +270,36 @@ class BacktestEngine:
             if not df.empty:
                 asset_indexed[symbol] = df.set_index("date")["close"]
 
+        # numpy 面板：逐日取价从「对整条索引做布尔掩码」改成 searchsorted（O(log n)）
+        asset_np = {}
+        for symbol, df in all_data.items():
+            if df.empty:
+                continue
+            asset_np[symbol] = (
+                pd.to_datetime(df["date"]).to_numpy(dtype="datetime64[ns]"),
+                df["close"].to_numpy(dtype=float),
+            )
+
+        def _last_close(symbol: str, when) -> Optional[float]:
+            """≤ when 的最后一根收盘价；无数据返回 None。"""
+            item = asset_np.get(symbol)
+            if item is None:
+                return None
+            dates, close = item
+            i = int(np.searchsorted(dates, np.datetime64(pd.Timestamp(when)), side="right")) - 1
+            return None if i < 0 else float(close[i])
+
+        def _last_bar_idx(symbol: str, when) -> int:
+            item = asset_np.get(symbol)
+            if item is None:
+                return -1
+            dates, _ = item
+            return int(np.searchsorted(dates, np.datetime64(pd.Timestamp(when)), side="right")) - 1
+
+        # 提速路径：让策略一次性预计算（PIT 的 numpy 面板），之后每次调仓不再全表过滤
+        if pass_full_data and hasattr(strategy, "prepare"):
+            strategy.prepare(all_data)
+
         # SPY 价格索引（用于计算月度收益 + 对冲收益）
         spy_series = asset_indexed.get("SPY")
         spy_period_start_price = None  # 上一再平衡日的 SPY 价格
@@ -322,12 +356,19 @@ class BacktestEngine:
                     spy_period_start_price = spy_available.iloc[-1]
 
             # 策略计算目标权重（按策略宇宙过滤，避免个股数据污染 ETF 策略）
-            allowed = set(strategy.get_all_symbols()) if hasattr(strategy, "get_all_symbols") else None
-            data_window = {
-                sym: df[df["date"] <= rebal_date]
-                for sym, df in all_data.items()
-                if not df.empty and (allowed is None or sym in allowed)
-            }
+            if pass_full_data and hasattr(strategy, "prepare"):
+                data_window = all_data  # 策略已 prepare，自行按日期切片
+            else:
+                allowed = (
+                    set(strategy.get_all_symbols())
+                    if hasattr(strategy, "get_all_symbols")
+                    else None
+                )
+                data_window = {
+                    sym: df[df["date"] <= rebal_date]
+                    for sym, df in all_data.items()
+                    if not df.empty and (allowed is None or sym in allowed)
+                }
             try:
                 new_weights = strategy.generate_weights(rebal_date, data_window)
             except Exception:
@@ -377,17 +418,13 @@ class BacktestEngine:
                 prev_rebal = rebalance_dates[i - 1]
                 daily_return = 0.0
                 for symbol, weight in current_weights.items():
-                    if weight == 0 or symbol not in asset_indexed:
+                    if weight == 0 or symbol not in asset_np:
                         continue
-                    series = asset_indexed[symbol]
-                    curr_available = series[series.index <= rebal_date]
-                    prev_available = series[series.index <= prev_rebal]
-                    if len(curr_available) == 0 or len(prev_available) == 0:
+                    curr_price = _last_close(symbol, rebal_date)
+                    prev_price = _last_close(symbol, prev_rebal)
+                    if curr_price is None or prev_price is None or prev_price <= 0:
                         continue
-                    curr_price = curr_available.iloc[-1]
-                    prev_price = prev_available.iloc[-1]
-                    if prev_price > 0:
-                        daily_return += weight * (curr_price / prev_price - 1)
+                    daily_return += weight * (curr_price / prev_price - 1)
                 portfolio_value *= (1 + daily_return)
                 peak_value = max(peak_value, portfolio_value)
                 if portfolio_dd_brake and dd_brake_intraday:
@@ -404,19 +441,19 @@ class BacktestEngine:
                 if delist_stale_days is not None and current_weights:
                     stale_symbols = []
                     for symbol, weight in current_weights.items():
-                        if weight <= 0 or symbol == cash_proxy or symbol not in asset_indexed:
+                        if weight <= 0 or symbol == cash_proxy or symbol not in asset_np:
                             continue
-                        series = asset_indexed[symbol]
-                        if len(series) == 0:
+                        dates_arr, _ = asset_np[symbol]
+                        if len(dates_arr) == 0:
                             stale_symbols.append(symbol)
                             continue
-                        if series.index[-1] >= date:
+                        if dates_arr[-1] >= np.datetime64(date):
                             continue
-                        available = series[series.index <= date]
-                        if len(available) == 0:
+                        idx = _last_bar_idx(symbol, date)
+                        if idx < 0:
                             stale_symbols.append(symbol)
                             continue
-                        last_bar = available.index[-1]
+                        last_bar = pd.Timestamp(dates_arr[idx])
                         if last_bar < date:
                             gap = int(((trading_dates > last_bar) & (trading_dates <= date)).sum())
                             if gap > delist_stale_days:
@@ -441,21 +478,15 @@ class BacktestEngine:
 
                 daily_return = 0.0
                 for symbol, weight in current_weights.items():
-                    if weight == 0 or symbol not in asset_indexed:
+                    if weight == 0 or symbol not in asset_np:
                         continue
-                    series = asset_indexed[symbol]
-                    # 获取当日和前一日收盘价
-                    available = series[series.index <= date]
-                    if len(available) < 2:
+                    if _last_bar_idx(symbol, date) < 1:
                         continue
-                    today_price = available.iloc[-1]
-                    prev_available = series[series.index <= prev_date]
-                    if len(prev_available) == 0:
+                    today_price = _last_close(symbol, date)
+                    prev_price = _last_close(symbol, prev_date)
+                    if today_price is None or prev_price is None or prev_price <= 0:
                         continue
-                    prev_price = prev_available.iloc[-1]
-                    if prev_price > 0:
-                        asset_return = (today_price / prev_price) - 1
-                        daily_return += weight * asset_return
+                    daily_return += weight * (today_price / prev_price - 1)
 
                 portfolio_value *= (1 + daily_return)
                 peak_value = max(peak_value, portfolio_value)
@@ -505,6 +536,7 @@ class BacktestEngine:
         all_data: Dict[str, pd.DataFrame],
         start_date: str,
         end_date: str,
+        pass_full_data: bool = False,
     ) -> List[BacktestResult]:
         """批量运行多个策略
 
@@ -532,6 +564,8 @@ class BacktestEngine:
                 dd_flatten=getattr(strategy, "dd_flatten", -0.20),
                 dd_restore=getattr(strategy, "dd_restore", None),
                 dd_brake_intraday=getattr(strategy, "dd_brake_intraday", False),
+                delist_stale_days=getattr(strategy, "delist_stale_days", None),
+                pass_full_data=pass_full_data,
             )
             results.append(result)
         return results
