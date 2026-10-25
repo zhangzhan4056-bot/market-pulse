@@ -178,6 +178,8 @@ def main() -> int:
         rebalance_freq="M",
         portfolio_dd_brake=False,
         delist_stale_days=args.delist_stale_days,
+        # 提速：策略 prepare() 一次，之后每次调仓只 searchsorted（5-7 分钟 → 6 秒）
+        pass_full_data=True,
     )
     pit = engine.run(strategy, data, **common)
     spy = engine.run(SPYBuyHoldStrategy(), data, **common)
