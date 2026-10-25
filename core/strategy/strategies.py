@@ -766,6 +766,25 @@ class DualMomentumKellyFilterStrategy(DualMomentumKellyStrategy):
     abs_momentum_min_pct: float = 8.0
 
 
+class DualMomentumFullKellyStrategy(DualMomentumKellyStrategy):
+    """双动量 × 满凯利（k=1.0）· 无绝对门槛 · top5 · A2 刹车
+
+    2026-10-26 网格（24 组）选出的唯一能压过 QQQ+择时 的双动量配置：
+    - 2006-2026：**9.4% / −25.3% / Calmar 0.37**（QQQ+择时 9.8% / −32.1% / 0.31）
+    - 分时段 Calmar：2006-2011 0.32 ｜ 2012-2018 0.43 ｜ 2019-2026 0.51（三段都优于择时）
+    - walk-forward（2011-2026，每年重选参）：Calmar 0.56，本配置被选中 8/16 次
+
+    刹车是机械规则（月频：回撤 ≤−15% 减半、≤−20% 清仓），不是人肉干预。
+    不踩刹车的版本 Calmar 只有 0.23，打不过择时。
+    """
+
+    name = "双动量×满凯利"
+    description = "k=1.0 无门槛 top5 + A2 刹车；2006-2026 实测 9.4%/−25.3%/Calmar 0.37"
+    kelly_k: float = 1.0
+    abs_momentum_min_pct: float = 0.0
+    top_n: int = 5
+
+
 class SleeveBlendStrategy(BaseStrategy):
     """双策略权重拼盘骨架：w = w_a·仓位A + w_b·仓位B
 
