@@ -1,0 +1,70 @@
+ticker,delist_date,final_price,treatment,note
+AA,2016-11-01,30.0,last_price_cashout,Alcoa 拆分
+AET,2018-11-28,210.0,last_price_cashout,并入 CVS
+AMTD,2020-10-06,55.0,last_price_cashout,并入 SCHW
+AOL,2003-05-01,15.0,last_price_cashout,并入 TWX
+AVP,2020-01-01,5.0,last_price_cashout,被 Natura 收购
+AWE,2009-06-01,32.0,last_price_cashout,并入 VZ
+BEAR,2008-03-16,10.0,last_price_cashout,贝尔斯登 $10 并入 JPM
+BEL,2000-06-30,55.0,last_price_cashout,改 VZ
+BRCM,2016-02-01,55.0,last_price_cashout,并入 AVGO
+BSC,2008-03-16,10.0,last_price_cashout,别名 BEAR
+CBS,2019-12-04,38.0,last_price_cashout,并入 PARA
+CELG,2019-11-20,110.0,last_price_cashout,并入 BMY
+CFC,2008-07-01,4.33,last_price_cashout,Countrywide 并入 BAC
+CTL,2020-09-01,10.0,last_price_cashout,改名 LUMN
+DFS,2024-06-01,150.0,last_price_cashout,COF 收购流程
+DISCA,2022-04-08,25.0,last_price_cashout,并入 WBD
+DRE,2022-10-03,60.0,last_price_cashout,并入 PLD
+EK,2012-01-19,0.3,zero,柯达破产
+ELPC,2001-01-01,1.0,unknown,占位噪声，无真实数据
+EMC,2016-09-07,29.0,last_price_cashout,并入 DELL
+ENRN,2001-12-02,0.0,zero,安然破产；Twelve Data 无价
+ESRX,2018-12-20,95.0,last_price_cashout,并入 CIG
+ETFC,2020-10-02,55.0,last_price_cashout,并入 MS
+FNM,2008-09-07,0.73,zero,被接管，股东清零
+FON,2005-08-12,25.0,last_price_cashout,并入 S
+FRE,2008-09-07,0.88,zero,被接管，股东清零
+FTR,2020-04-14,0.5,zero,Frontier 破产重整
+GENZ,2011-04-04,74.0,last_price_cashout,并入 SNY
+GGP,2018-08-28,22.0,last_price_cashout,并入 SPG
+GM,2009-06-01,0.27,zero,旧 GM
+HNZ,2013-06-07,72.0,last_price_cashout,私有化 3G
+HSP,2015-09-03,90.0,last_price_cashout,并入 PFE
+IMCL,2008-11-01,70.0,last_price_cashout,并入 LLY
+INFO,2022-02-28,120.0,last_price_cashout,并入 SPGI
+JCP,2020-05-15,0.2,zero,J.C. Penney 破产
+KFT,2012-10-01,27.0,last_price_cashout,拆 MDLZ/KHC
+LEH,2008-09-15,0.21,zero,雷曼破产；Twelve Data 无价
+LM,2020-07-31,50.0,last_price_cashout,并入 BEN
+LVLT,2017-10-31,55.0,last_price_cashout,并入 LUMN
+MER,2008-09-15,19.4,last_price_cashout,美林并入 BAC
+MON,2018-06-07,128.0,last_price_cashout,并入 Bayer
+MRO,2024-08-29,28.0,last_price_cashout,并入 COP
+NYX,2013-11-13,42.0,last_price_cashout,并入 ICE
+PCLN,2018-08-01,2000.0,last_price_cashout,改 BKNG
+PCP,2016-01-12,235.0,last_price_cashout,并入 BRK
+PETM,2015-03-01,83.0,last_price_cashout,私有化
+PNU,2003-04-16,45.0,last_price_cashout,并入 PFE
+PXD,2024-05-03,270.0,last_price_cashout,并入 XOM
+Q,2011-04-01,25.0,last_price_cashout,并入 CTL
+RAD,2023-10-16,0.5,zero,Rite Aid 破产
+S,2020-04-01,8.0,last_price_cashout,并入 TMUS
+SGEN,2024-12-14,229.0,last_price_cashout,并入 PFE
+SGP,2009-11-04,27.0,last_price_cashout,并入 MRK
+SHLD,2018-10-15,0.3,zero,Sears 破产
+SUNW,2010-01-27,9.5,last_price_cashout,并入 ORCL
+TOL,2000-01-01,25.0,alive,仍在
+TRB,2008-12-08,0.5,zero,Tribune 破产
+TWX,2018-06-15,98.0,last_price_cashout,并入 T
+TYC,2012-09-01,28.0,last_price_cashout,拆分/并购
+UTX,2020-04-03,130.0,last_price_cashout,拆 RTX/CARR/OTIS
+VIAB,2019-08-13,30.0,last_price_cashout,并入 PARA
+WAG,2014-12-31,70.0,last_price_cashout,改 WBA
+WB,2008-12-31,7.0,last_price_cashout,Wachovia 并入 WFC
+WCOM,2002-07-21,0.0,zero,世通破产；Twelve Data 无价
+WIN,2019-02-25,0.3,zero,Windstream 破产
+WLP,2014-12-03,130.0,last_price_cashout,改名 ANTM
+WM,2008-09-25,0.01,zero,WaMu 被接管
+WYE,2009-10-15,50.0,last_price_cashout,并入 PFE
+YHOO,2017-06-13,50.0,last_price_cashout,并入 VZ

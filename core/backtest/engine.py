@@ -27,6 +27,7 @@ class BacktestResult:
     num_rebalances: int  # 再平衡次数
     weight_history: pd.DataFrame  # 每次再平衡的权重记录
     dd_brake_events: list = field(default_factory=list)  # 组合回撤刹车触发记录
+    delist_events: list = field(default_factory=list)  # 退市/停价清仓记录
 
 
 def _calc_option_payoff(
@@ -119,6 +120,7 @@ class BacktestEngine:
         dd_flatten: float = -0.15,
         dd_restore: Optional[float] = None,
         dd_brake_intraday: bool = False,
+        delist_stale_days: Optional[int] = None,
     ) -> BacktestResult:
         """执行单个策略的回测
 
@@ -133,6 +135,9 @@ class BacktestEngine:
             hedge_vol: BS 公式年化波动率（默认 20%，日频建议 30%）
             use_bs_cost: True=用 BS 公式动态计算权利金成本（更真实），False=用固定 hedge_monthly_cost
             rebalance_freq: 再平衡频率 "M"(月) / "W"(周) / "D"(日)
+            delist_stale_days: None=现状（退市股冻在最后价）；N>0=序列真结束（全量最后一根 bar）
+                且最后价距当日超过 N 个交易日才清仓进现金代理。中段缺数（后面还有 bar）
+                是数据洞，不触发清仓——恢复日一次性补上区间收益，比误判退市更接近真实持有
             portfolio_dd_brake: 是否启用组合回撤红线（风控：-10% 减半 / -15% 清仓）
             dd_halve: 减半阈值（负值，-0.10 = 回撤 10%）
             dd_flatten: 清仓阈值（负值，-0.15 = 回撤 15%）
@@ -177,6 +182,7 @@ class BacktestEngine:
         hedge_costs = []
         hedge_payoffs = []
         dd_brake_events = []
+        delist_events = []
         cash_proxy = CASH_PROXY
         risk_scale = 1.0  # 1.0=满配 / 0.5=已减半 / 0.0=已清仓
 
@@ -392,6 +398,47 @@ class BacktestEngine:
             # 按日计算组合收益
             prev_date = rebal_date
             for date in period_dates:
+                # 退市/停价：仅当序列真结束（全量最后一根 bar 早于当日）且
+                # 最后价距今超过 delist_stale_days 个交易日 → 清仓进现金代理。
+                # 后面还有 bar = 数据洞/仍在交易，不触发（否则 2005-08 缺数会被反复误清仓）
+                if delist_stale_days is not None and current_weights:
+                    stale_symbols = []
+                    for symbol, weight in current_weights.items():
+                        if weight <= 0 or symbol == cash_proxy or symbol not in asset_indexed:
+                            continue
+                        series = asset_indexed[symbol]
+                        if len(series) == 0:
+                            stale_symbols.append(symbol)
+                            continue
+                        if series.index[-1] >= date:
+                            continue
+                        available = series[series.index <= date]
+                        if len(available) == 0:
+                            stale_symbols.append(symbol)
+                            continue
+                        last_bar = available.index[-1]
+                        if last_bar < date:
+                            gap = int(((trading_dates > last_bar) & (trading_dates <= date)).sum())
+                            if gap > delist_stale_days:
+                                stale_symbols.append(symbol)
+                    if stale_symbols:
+                        new_w = dict(current_weights)
+                        for symbol in stale_symbols:
+                            w = new_w.get(symbol, 0.0)
+                            if w <= 0:
+                                continue
+                            new_w[symbol] = 0.0
+                            new_w[cash_proxy] = new_w.get(cash_proxy, 0.0) + w
+                            delist_events.append(
+                                {
+                                    "date": date,
+                                    "symbol": symbol,
+                                    "action": "cashout",
+                                    "weight": w,
+                                }
+                            )
+                        current_weights = {s: w for s, w in new_w.items() if w > 1e-9}
+
                 daily_return = 0.0
                 for symbol, weight in current_weights.items():
                     if weight == 0 or symbol not in asset_indexed:
@@ -448,6 +495,7 @@ class BacktestEngine:
             num_rebalances=len(weight_history),
             weight_history=pd.DataFrame(weight_history),
             dd_brake_events=dd_brake_events,
+            delist_events=delist_events,
             **metrics,
         )
 

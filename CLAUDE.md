@@ -49,6 +49,7 @@ market-pulse/
 │   ├── strategy/           # 策略引擎
 │   │   ├── indicators.py   # 技术指标计算
 │   │   ├── strategies.py   # 策略类定义（P3 注册 20 种；退役类仍保留定义）
+│   │   ├── pit_momentum.py # 点时动态宇宙成长动量（研究专用，不进 P3/生产）
 │   │   ├── trend_follow.py # 趋势跟随信号（TSMOM/Donchian/吊灯，纯函数）
 │   │   ├── kelly.py        # 分数凯利仓位配比（μ/σ²）
 │   │   └── regime_config.py # 市场体制判定阈值配置
@@ -66,10 +67,15 @@ market-pulse/
 │   ├── monthly_report.py   # 月初飞书月报（持仓变动+近一年结构+权益/现金仓位）
 │   ├── sweep_antifragile.py # 反脆弱策略参数扫描
 │   ├── report_growth_rotation.py # 成长动量 vs 满仓QQQ/SPY长持 vs 凯利·门槛8% 对照报告
+│   ├── research/           # 研究专用（不进 P3/生产）
+│   │   ├── build_universe_files.py  # 点时母池 CSV（S&P 快照并集 + 退市表）
+│   │   ├── backfill_pit_prices.py   # 1999-06 起长历史补数（断点续跑）
+│   │   ├── fetch_akshare_pit.py     # akshare 补数 + SHY_SYNTH 现金代理
+│   │   └── report_pit_backtest.py   # 点时动态宇宙 2000 起长回测报告
 │   ├── com.market-pulse.daily-sync.plist # macOS launchd 定时任务配置
 │   └── test_data.py        # 数据层验证脚本
 ├── docs/                   # 项目文档
-└── tests/                  # 单元测试（test_kelly / test_trend_follow）
+└── tests/                  # 单元测试（test_kelly / test_trend_follow / test_pit_no_lookahead）
 ```
 
 ## 数据源
@@ -224,7 +230,7 @@ python scripts/daily_sync.py
 - **Python 3.9 兼容**：不支持 `str | None`，用 `Optional[str]`
 - **Streamlit pages 目录必须在项目根目录**：不能嵌套在 app/ 下
 - **API key 配置文件格式**：`finquote.conf` 是 `key=value` 带注释，不能直接读整行当 key
-- **Twelve Data `start_date/end_date` 参数有隐藏限制**：免费计划用日期范围参数只返回约 2 年数据，必须用 `outputsize` 参数才能拿到更长历史（本地数据是用 `outputsize` 积累的，线上用 `start_date` 会截断）
+- **Twelve Data `start_date/end_date` 可以拿全历史（2026-10 实测更正）**：`start=2000-01-01&end=2005-01-05&outputsize=5000` 一次返回 1258 根；`end=2010&outputsize=5000` 能到 1993。旧说法「日期范围只返回 2 年」已过时。真正会截断的是**只传 `outputsize` 不传日期**（约 5000 根）。补长历史用 `scripts/research/backfill_pit_prices.py`（分段 <5000 根 + 断点续跑）
 - **Streamlit Cloud 数据库是临时的**：每次重启丢失，P1 的「一键获取」和 P3 的 `prefetch_for_backtest()` 都必须覆盖所有数据源（美股+A股+全球），不能只处理一种
 - **改完代码必须本地相关页面都跑一遍再 push**：不能只跑 P1 就认为没问题，P3 的 `st.columns(3)` 硬编码 bug 本地跑 P3 就能发现；策略/扫描改动至少跑 P2+P3+P4
 - **P4 复盘只实例化在产策略**：`_get_all_strategies()` 必须与文件顶部 import 一致。退役类（DualMomentum6M/3M、MomentumVolFilter、DrawdownControl、RegimeSwitching）仍在 `strategies.py` 里，但 P4 引用未 import 的类会 NameError
@@ -243,3 +249,8 @@ python scripts/daily_sync.py
 - **紧吊灯在个股趋势上是收益杀手**：k=3/4 会把 2023–2025 主升浪打飞（当年只剩 +6~15%）。引擎月频调权时盘中止损本就不生效，不要假装有
 - **20% SPY（标普500ETF）/QQQ（纳斯达克100ETF）防御仓位几乎不降个股动量回撤**：−34.2% vs 满仓 −34.8%，却吃掉 2.8pp CAGR。默认 `stock_budget=1.0`
 - **探针月末调仓 ≠ 引擎月初调仓**：2020–21 年收益可差 15pp，3 年滚动「≥26% 占比」会从 58% 掉到 29%。以引擎/`scripts/report_growth_rotation.py` 为准
+- **长历史回测不要用 2019 静态 55 股穿越 2000**：TSLA/META/V 当年不存在，结果系统性虚高。点时动态宇宙见 `core/strategy/pit_momentum.py`（研究专用，不进 P3/生产）；母池=指数成分快照并集，入选只用 ≤T 信息（seasoning 252d / $5 / 21d 成交额 $10M）
+- **引擎默认把退市股冻在最后价**：`series[series.index <= date].iloc[-1]` 前向填充，破产 −100% 被抹掉。研究回测传 `delist_stale_days=5` 才会清仓进 SHY；**默认 None 不改生产**
+- **`delist_stale_days` 只清真退市，不清中段缺数**（2026-10 修正）：只看「≤当日最后一根 bar」会把 akshare 2005–2008 洞（约 188 只）误判成退市，月月买进又清仓（实测 232 次假 delist）。现改为**序列真结束**（全量最后一根 bar 早于当日）才 cashout；中段缺数冻结在最后价，恢复日一次性补上区间收益。缺数段路径回撤仍看不到，05–08 MaxDD 偏低
+- **PIT 入选必须查 `last_dates`（stale_days）**：`EligibilityConfig.stale_days=10` 曾定义但未接入 `eligible_at`，2007–08 会用 2004 旧价把 SIRI/TOL/ATVI 刷进 top8。现 `eligible_at(..., last_dates=)` 按 `np.busday_count` 挡掉最后价距 T 超过 10 个交易日的票
+- **API 异常日志会带出完整 URL（含 key）**：`TwelveDataFetcher` 的 404/429 异常串含 `apikey=...`，打印前必须把 key 替换成 `***`。密钥不进日志是红线
