@@ -14,11 +14,13 @@
 执行约定：
     - 本策略全为美股个股，境内账户通常为空（保持货基）
     - 美股部分：当晚开盘后下单
-    - 单票 20% 顶；回撤预算 −40%，无自动刹车（A2 对个股动量会死锁空仓）
+    - 单票 15% 顶；SPY 12M 转负 → 全空仓；回撤预算 −45%
 """
 
 import json
 import sys
+
+import pandas as pd
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -26,8 +28,8 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.data.manager import DataManager
-from core.data.config import GROWTH_UNIVERSE, CASH_PROXY, CN_SYMBOLS
-from core.strategy.strategies import StockMomentumGrowthStrategy
+from core.data.config import CASH_PROXY, CN_SYMBOLS
+from core.strategy.strategies import QQQTimingStrategy
 from core.backtest.engine import BacktestEngine
 
 # 双账户拆分（路径 1）
@@ -36,40 +38,53 @@ DOMESTIC_SYMBOLS = list(CN_SYMBOLS.keys())
 TIGER_PROXY = {"日经225": "EWJ", "KOSPI": "EWY"}
 
 
+NAME_MAP = {
+    "QQQ": "纳斯达克100 ETF",
+    "SPY": "标普500 ETF",
+    "SHY": "1-3年美债 ETF",
+    "TLT": "20年美债 ETF",
+}
+
+
 def build_monthly_allocation(end: Optional[str] = None) -> dict:
-    """计算本月目标权重 + 近一年权重路径，供导出脚本和飞书月报共用。"""
+    """计算本月目标权重 + 历史净值路径，供导出脚本和飞书月报共用。
+
+    生产策略（2026-10-26 起）：**QQQ+择时**
+    - SPY 过去 252 个交易日涨幅 > 0 → 100% QQQ
+    - 否则 → 100% SHY
+    回测口径 2006-01 起（真实成分/价格覆盖率 <57% 的年份不参与）。
+    """
     dm = DataManager()
     end = end or datetime.now().strftime("%Y-%m-%d")
-    # 生产策略：成长动量·个股（2026-10 切 top8 动量加权）。3M 动量 top8，w∝涨幅
-    strategy = StockMomentumGrowthStrategy()
+    strategy = QQQTimingStrategy()
 
-    # 加载成长动量宇宙（55 股 + SPY/QQQ/SHY）；缺数才补拉
     all_data = {}
-    missing = []
-    for symbol in GROWTH_UNIVERSE:
-        df = dm.load(symbol, "2017-06-01", end)
+    for symbol in ("SPY", "QQQ", "SHY"):
+        df = dm.load(symbol, "2003-01-01", end)
         if not df.empty:
             all_data[symbol] = df
-        else:
-            missing.append(symbol)
-    if missing:
-        try:
-            dm.fetch_us_stocks(outputsize=250, sleep_sec=8.0, symbols=missing)
-            for symbol in missing:
-                df = dm.load(symbol, "2017-06-01", end)
-                if not df.empty:
-                    all_data[symbol] = df
-        except Exception as e:
-            print(f"补拉个股数据失败（沿用本地已有数据）: {e}")
+    if len(all_data) < 3:
+        raise RuntimeError(f"缺少基准数据：{sorted(all_data)}")
 
-    # 无 A2：个股动量天然回撤 −30%+，自动刹车会死锁空仓；红线 −40% 人工扛
     result = BacktestEngine(commission_rate=0.001).run(
         strategy,
         all_data,
-        start_date="2019-01-01",
+        start_date="2006-01-01",
         end_date=end,
         portfolio_dd_brake=False,
         rebalance_freq="M",
+        delist_stale_days=None,
+    )
+
+    result = BacktestEngine(commission_rate=0.001).run(
+        strategy,
+        all_data,
+        start_date="2000-01-01",
+        end_date=end,
+        portfolio_dd_brake=False,
+        rebalance_freq="M",
+        delist_stale_days=5,
+        pass_full_data=True,
     )
     if result.equity_curve.empty:
         raise RuntimeError("无权重输出（数据不足）")
@@ -101,9 +116,7 @@ def build_monthly_allocation(end: Optional[str] = None) -> dict:
     current_dd = float(eq.iloc[-1] / eq.cummax().iloc[-1] - 1.0)
 
     # 分年对照：策略 vs 满仓 QQQ / SPY（买入持有）
-    # 起点对齐策略净值首日，避免「基准从 2019、策略预热后才有」的不公平对照
-    import pandas as pd
-
+    # 起点对齐策略净值首日
     eq_start = pd.to_datetime(eq.index[0])
 
     def _bench_yearly(sym: str) -> dict:
@@ -166,13 +179,14 @@ def build_monthly_allocation(end: Optional[str] = None) -> dict:
         })
 
     # 相关标的的 3M 动量（给月报写「为什么进/出」用）
+    # 相关标的的 6M 动量（月报写「为什么进/出」用）：QQQ+择时 只有 1-2 个标的
     mom_map = {}
-    for sym in list(weights.keys()) + list(strategy.stock_universe.keys()):
+    for sym in list(weights.keys()):
         df = all_data.get(sym)
-        if df is None or len(df) < strategy.mom_lookback + 3:
+        if df is None or len(df) < 129:
             continue
         close = df["close"]
-        mom_map[sym] = float(close.iloc[-1] / close.iloc[-strategy.mom_lookback] - 1.0)
+        mom_map[sym] = float(close.iloc[-1] / close.iloc[-126] - 1.0)
 
     return {
         "as_of": as_of,
@@ -185,7 +199,7 @@ def build_monthly_allocation(end: Optional[str] = None) -> dict:
         "nav": float(eq.iloc[-1]),
         "equity_curve": eq,
         "weight_history": result.weight_history,
-        "name_map": GROWTH_UNIVERSE,
+        "name_map": NAME_MAP,
         "bench_yearly": bench_yearly,
         "bench_total": {
             "QQQ": _bench_total("QQQ"),
@@ -214,11 +228,11 @@ def write_target_weights(alloc: dict) -> Path:
         "strategy": strategy.name,
         "portfolio_dd_brake": {
             "enabled": False,
-            "note": "回撤预算 −40%，无自动刹车（A2 对个股动量会死锁空仓）",
+            "note": "SPY 12M 转负 → 100% SHY；回撤预算 −45%",
             "current_dd": round(current_dd, 4),
             "action": brake_action,
         },
-        "max_weight": strategy.per_name_cap,
+        "max_weight": 1.0,
         "weights": {s: round(w, 4) for s, w in sorted(tiger_w.items(), key=lambda x: -x[1])},
         "cash_proxy": CASH_PROXY,
         "note": "权重按账户总资金缩放；SHY=闲钱现金代理",
@@ -237,8 +251,8 @@ def write_target_weights(alloc: dict) -> Path:
     md = [
         f"# 月度调仓单 {as_of.strftime('%Y-%m-%d')}",
         "",
-        f"- 策略：{strategy.name}（3M 动量 top{strategy.top_n}，单票顶 {strategy.per_name_cap:.0%}）",
-        f"- 风控：无自动刹车；回撤预算 **−40%**（人工扛，不因回撤砍仓）",
+        f"- 策略：{strategy.name}（SPY 12M > 0 → 满仓 QQQ；否则满仓 SHY）",
+        "- 风控：SPY 12 个月转负 → 100% SHY；回撤预算 **−45%**",
         f"- 模型净值：{alloc['nav']:.3f}（起点 1.0）",
         f"- 模型当前回撤：{current_dd * 100:.1f}%",
         f"- 本次风控动作：**{brake_action}**",

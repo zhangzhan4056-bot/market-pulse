@@ -18,6 +18,8 @@ import plotly.graph_objects as go
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.data.config import STRATEGY_UNIVERSE, GROWTH_UNIVERSE
+from core.strategy.pit_momentum import StockMomentumYearlyStrategy, load_master
+from core.strategy.strategies import QQQTimingStrategy
 from core.data.manager import DataManager
 from core.scanner.scorer import (
     score_all_assets,
@@ -47,7 +49,6 @@ from core.strategy.strategies import (
     AntifragileStrategy,
     AntifragileAggressiveStrategy,
     AntifragileWeeklyStrategy,
-    AntifragileDailyStrategy,
     TailRiskParityStrategy,
     DrawdownConstraintStrategy,
 )
@@ -89,11 +90,11 @@ HORIZON_OPTIONS = {
 
 # 生产策略 = P3/月报/调仓单实际在用的那一个。P4 的「推荐」一律指它，
 # 不能拿夏普榜第一当推荐——低波底仓（风险平价）会系统性霸榜。
-PRODUCTION_STRATEGY_NAME = "成长动量·个股"
+PRODUCTION_STRATEGY_NAME = "QQQ+择时"
 
 # 角色标注：让「谁更好」不再被夏普误导
 _STRATEGY_ROLES = {
-    "成长动量·个股": "生产主策略",
+    "QQQ+择时": "生产主策略",
     "满仓QQQ长期持有": "基准",
     "满仓SPY长期持有": "基准",
     "凯利·门槛8%": "前生产策略",
@@ -139,6 +140,7 @@ def _load_all_assets(dm: DataManager, days: int = 365) -> Dict[str, pd.DataFrame
     start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     all_symbols = dict(STRATEGY_UNIVERSE)
     all_symbols.update(GROWTH_UNIVERSE)
+    all_symbols.update({t: t for t in load_master()})
     data = {}
     for symbol in all_symbols:
         df = dm.load(symbol, start_date, end_date)
@@ -367,7 +369,8 @@ def _get_all_strategies():
         DualMomentumStrategy(),
         DualMomentumKellyStrategy(),
         DualMomentumKellyFilterStrategy(),
-        StockMomentumGrowthStrategy(),
+        StockMomentumYearlyStrategy(),
+        QQQTimingStrategy(),
         QQQBuyHoldStrategy(),
         SPYBuyHoldStrategy(),
         DualMomentumKellyCTASleeveStrategy(),
@@ -379,7 +382,6 @@ def _get_all_strategies():
         AntifragileStrategy(),
         AntifragileAggressiveStrategy(),
         AntifragileWeeklyStrategy(),
-        AntifragileDailyStrategy(),
     ]
 
 
@@ -443,6 +445,7 @@ def backtest_strategy_rankings(
     """
     all_symbols = dict(STRATEGY_UNIVERSE)
     all_symbols.update(GROWTH_UNIVERSE)
+    all_symbols.update({t: t for t in load_master()})
 
     # 加载数据（多取 400 天给策略回望）
     end_date = datetime.now()
@@ -505,7 +508,13 @@ def backtest_strategy_rankings(
 
     progress_bar = st.progress(0, text="策略回测中...")
 
-    results_list = engine.run_comparison(strategies, all_data, data_start, data_end)
+    fast = [x for x in strategies if hasattr(x, "prepare")]
+    slow = [x for x in strategies if not hasattr(x, "prepare")]
+    results_list = engine.run_comparison(slow, all_data, data_start, data_end)
+    if fast:
+        results_list += engine.run_comparison(
+            fast, all_data, data_start, data_end, pass_full_data=True
+        )
 
     # 把「SPY 买入持有」塞进对比列表，否则跑赢结论没有对手
     spy_bench = _spy_benchmark_result(all_data["SPY"], data_start, data_end)
@@ -1265,7 +1274,7 @@ def render_strategy_review(data: Dict, horizon_days: int = 30):
     st.markdown("**  全策略近 1 年表现总览**")
     st.caption(
         "默认按总收益排序。**风险平价/低相关是底仓工具**（回撤小、收益弹性小），"
-        "夏普容易排前面，但不能替代生产策略「成长动量·个股」。"
+        "夏普容易排前面，但不能替代生产策略「QQQ+择时」。"
     )
 
     # SPY 基准
@@ -1606,8 +1615,8 @@ def _generate_strategy_suggestions(perf_df: pd.DataFrame, full_results: List[Bac
                     "reason": "单一 12 月动量在市场转折时滞后，双时间框架可提前预警",
                 })
 
-        # ---- 成长动量·个股（生产）----
-        if "成长动量" in name:
+        # ---- 生产/动量类：回撤接近预算时的提示 ----
+        if "成长动量" in name or "残差动量" in name:
             if max_dd < -35:
                 suggestions.append({
                     "strategy": name,

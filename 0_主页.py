@@ -145,14 +145,15 @@ def _render_decision_panel(dm: DataManager):
 
         if cand_n > 0:
             conclusion = (
-                f"**{PRODUCTION_STRATEGY}**（12M >{ABS_MOMENTUM_MIN_PCT:.0f}%）："
-                f"{cand_n} 个过门槛，优先 **{top_names}**；其余进现金/SHY。"
+                f"**全市场扫描**（12M >{ABS_MOMENTUM_MIN_PCT:.0f}% 口径，仅作观察）："
+                f"{cand_n} 个过门槛，优先 **{top_names}**。生产策略「{PRODUCTION_STRATEGY}」按 6M 动量 top5 选，"
+                f"两者口径不同，以月度调仓单为准。"
             )
             st.success(conclusion)
         else:
             conclusion = (
-                f"**{PRODUCTION_STRATEGY}**（12M >{ABS_MOMENTUM_MIN_PCT:.0f}%）："
-                f"0 个过门槛，{near_n} 个在门槛附近，**先不买，拿现金/SHY**。"
+                f"**全市场扫描**（12M >{ABS_MOMENTUM_MIN_PCT:.0f}% 口径，仅作观察）："
+                f"0 个过门槛，{near_n} 个在门槛附近。生产策略「{PRODUCTION_STRATEGY}」以月度调仓单为准。"
             )
             st.info(conclusion)
 
@@ -381,7 +382,7 @@ def _render_quick_links():
     pages = [
         ("  市场全景", "大类资产实时行情、宏观观测、板块热度", "pages/1_市场全景.py"),
         ("  机会扫描", "门槛8% 扫描：过门槛候选 / 门槛附近 / 不碰", "pages/2_机会扫描.py"),
-        ("  策略回测", "策略历史回测对比，生产=成长动量·个股", "pages/3_策略回测.py"),
+        ("  策略回测", "策略历史回测对比，生产=QQQ+择时", "pages/3_策略回测.py"),
         ("  复盘回顾", "双轨复盘：扫描准确性 + 策略跑赢率，按体制分组", "pages/4_复盘回顾.py"),
         ("  机构持仓", "13-F 季度持仓跟踪、增持信号检测、机构对比", "pages/6_机构持仓.py"),
     ]

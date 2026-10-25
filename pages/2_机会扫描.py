@@ -1,9 +1,11 @@
 """P2: 全市场机会扫描
 
-扫描口径：门槛8%（12M 涨幅 >8% 过门槛）。生产策略=成长动量·个股（3M 动量 top8 涨幅加权）。
-版式：先结论（过门槛几个/该看谁），再分组明细，最后完整表。
+页面分两块：
+1. **生产口径**（顶部）：直接读最新月度调仓单 `data/target_weights/`，和生产策略完全一致
+2. **ETF 观察**（下方）：门槛8%（12M>8%）扫描 31 个 ETF，口径独立于生产，只作观察
 """
 
+import json
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -135,9 +137,47 @@ def _render_market_context(data: Dict[str, pd.DataFrame]):
             )
 
 
+def _render_production_order():
+    """生产口径：直接读最新调仓单，不重算（月度更新，日常秒开）"""
+    root = Path(__file__).parent.parent / "data" / "target_weights"
+    st.subheader("  生产口径 · 最新调仓单")
+    if not root.exists():
+        st.info("还没有调仓单：运行 `python3 scripts/export_target_weights.py`")
+        return
+    dirs = sorted([p for p in root.glob("*") if p.is_dir()])
+    if not dirs:
+        st.info("还没有调仓单：运行 `python3 scripts/export_target_weights.py`")
+        return
+    d = dirs[-1]
+    tj = d / "tiger.json"
+    if not tj.exists():
+        st.info(f"{d.name} 缺少 tiger.json")
+        return
+    try:
+        payload = json.loads(tj.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        st.warning(f"{tj} 解析失败")
+        return
+    weights = payload.get("weights") or {}
+    dd = (payload.get("portfolio_dd_brake") or {}).get("current_dd")
+    st.caption(
+        f"策略 **{payload.get('strategy', '—')}**　as_of **{payload.get('as_of', '—')}**"
+        + (f"　模型回撤 **{dd * 100:.1f}%**" if isinstance(dd, (int, float)) else "")
+        + "　（月度调仓，日常不重算）"
+    )
+    if weights:
+        cols = st.columns(min(len(weights), 6))
+        for i, (sym, w) in enumerate(sorted(weights.items(), key=lambda x: -x[1])):
+            with cols[i % len(cols)]:
+                st.metric(sym, f"{w * 100:.1f}%")
+    st.divider()
+
+
 def main():
     st.title("  全市场机会扫描")
-    st.caption(f"扫描口径：**门槛8%** · 生产策略=成长动量·个股 · 先看门槛和结论，再看明细")
+    st.caption("顶部=生产口径（最新调仓单）；下方=ETF 门槛8% 观察口径，两者独立")
+
+    _render_production_order()
 
     dm = get_data_manager()
 

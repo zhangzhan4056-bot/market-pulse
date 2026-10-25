@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""月初飞书月报 — 成长动量·个股
+"""月初飞书月报 — QQQ+择时
 
 结构：结论 → 本月怎么调（含原因）→ 何时执行 → 近 6 个月持仓 → 历史对照（vs 满仓 QQQ/SPY）→ 策略逻辑 → 风险
 
@@ -49,12 +49,12 @@ BRAKE_HINT = {
 
 # 策略逻辑说明（固定文案，口径要简单）
 STRATEGY_LOGIC_LINES = [
-    "- **选什么**：每月从 55 只美股大盘股（科技/消费/医药/金融/能源）里挑最强的 8 只",
-    "- **能不能买**：过去 3 个月涨幅 **为正** 才买。跌的不碰",
-    "- **买多少**：8 只按**涨幅加权**（涨得越多买越多），单票最多 20%",
-    "- **什么时候换**：每月看一次。跌出前 8 名或 3 个月涨幅转负就换掉",
-    "- **什么时候躲**：**不自动躲**。回撤预算 **−40%**（历史最大约 −32%），深回撤人工决策",
-    "- **为什么是个股**：个股横截面动量比 ETF 轮动弹性更大，目标 3 年 1 倍量级；代价是回撤深、要扛得住",
+    "- **选什么**：不选股。只持 **QQQ（纳斯达克100）** 或 **SHY（1-3年美债）**",
+    "- **什么时候持 QQQ**：SPY 过去 **252 个交易日涨幅 > 0**",
+    "- **什么时候空仓**：SPY 12 个月转负 → **100% 换成 SHY**",
+    "- **买多少**：满仓单一标的，不分批、不加杠杆",
+    "- **为什么这么简单**：在修正后的真实 S&P 成分池上，个股动量 2006-2026 只有 6.5%/−38%，"
+    "而这条两行规则是 **9.8%/−32%**（Calmar 0.31 vs 0.17）。动量在大盘股上没有超额",
 ]
 
 
@@ -109,18 +109,18 @@ def wbar(weight: float, width: int = 8, cap: float = 0.20) -> str:
 
 
 def change_reason(action: str, symbol: str, mom_map: dict) -> str:
-    """用 3M 动量解释为什么进/出/调。"""
+    """用 6M 动量解释为什么进/出/调。"""
     mom = mom_map.get(symbol)
     if mom is None:
         return ""
     m = f"{mom * 100:+.0f}%"
     if action == "新进":
-        return f"3 个月涨幅 {m}，冲进前 8"
+        return f"6 个月涨幅 {m}"
     if action == "清仓":
-        return f"3 个月涨幅 {m}，转负不买" if mom <= 0 else f"3 个月涨幅 {m}，跌出前 8"
+        return f"6 个月涨幅 {m}"
     if action == "加仓":
-        return f"3 个月涨幅 {m}，动量权重上调"
-    return f"3 个月涨幅 {m}，动量权重下调"
+        return f"6 个月涨幅 {m}，动量权重上调"
+    return f"6 个月涨幅 {m}，动量权重下调"
 
 
 def split_buckets(weights: dict) -> dict:
@@ -334,17 +334,17 @@ def build_report(alloc: dict) -> dict:
     diffs = diff_holdings(prev_w, weights)
     hist = history_rows(alloc["weight_history"], weights, as_of, months=6)
 
-    # 一句话结论 — 标题/结论都钉死「成长动量·个股」
+    # 一句话结论 — 标题/结论都钉死「QQQ+择时」
     strategy = alloc["strategy"]
     strategy_name = strategy.name
-    if strategy_name != "成长动量·个股":
+    if strategy_name != "QQQ+择时":
         raise RuntimeError(
-            f"生产策略不是成长动量·个股（当前 {strategy_name}），拒绝出月报"
+            f"生产策略不是 QQQ+择时（当前 {strategy_name}），拒绝出月报"
         )
     conclusion = (
-        f"生产策略 **成长动量·个股**（3 个月动量 top8 涨幅加权）　"
+        f"生产策略 **QQQ+择时**（SPY 12M>0 满仓 QQQ，否则满仓 SHY）　"
         f"**{BRAKE_LABEL.get(brake, brake)}**　"
-        f"模型回撤 {current_dd * 100:.1f}%　回撤预算 −40%"
+        f"模型回撤 {current_dd * 100:.1f}%　回撤预算 −45%"
     )
     hint = BRAKE_HINT.get(brake, "")
 
@@ -386,7 +386,7 @@ def build_report(alloc: dict) -> dict:
     elif gold_prev > 1e-4:
         gold_line = f"**清仓** GLD（黄金ETF）（上月 {gold_prev:.0%} → 0%）"
     else:
-        gold_line = "不配黄金（本策略为美股个股，不含 GLD（黄金ETF））"
+        gold_line = "不配黄金（本策略只持 QQQ / SHY，不含其它资产）"
 
     # 本月调仓表：动作 + 上月/本月 + 原因（3M 动量）
     if not diffs:
@@ -407,14 +407,14 @@ def build_report(alloc: dict) -> dict:
         change_block = (
             f"共 **{len(diffs)}** 项变动，按幅度排序：\n"
             + md_table(
-                ["动作", "标的", "上月", "本月", "变动", "原因（3M 动量）"],
+                ["动作", "标的", "上月", "本月", "变动", "原因（6M 动量）"],
                 change_rows,
             )
         )
         if len(diffs) > 12:
             change_block += f"\n…另有 {len(diffs) - 12} 项小变动"
         change_block += (
-            "\n\n原因口径：只看过去 3 个月涨幅。涨得越多权重越高；转负或跌出前 8 就换。\n"
+            "\n\n原因口径：只看过去 6 个月涨幅。涨得越多权重越高；转负或跌出前 5 就换。\n"
             + gold_line
         )
 
@@ -498,19 +498,19 @@ def build_report(alloc: dict) -> dict:
     )
 
     # 风险（客观，不粉饰）——回撤进度条 + 要点
-    dd_gauge = wbar(abs(current_dd), cap=0.40, width=10)
+    dd_gauge = wbar(abs(current_dd), cap=0.45, width=10)
     risk_block = (
-        f"回撤进度：{dd_gauge}  **{current_dd * 100:.1f}%** / 预算 −40%\n\n"
-        "- 贴近 −40% 时人工评估，**无自动减仓**\n"
-        "- 历史最大回撤约 **−32%**（引擎实测 2019–2025）。个股集中 top8，跌起来比指数狠，要扛得住\n"
-        "- 股票池是 **2019 年静态快照**，新一代赢家不在池内时收益会滑向指数；按触发条件人工评审换股，不自动换血\n"
-        "- 3 年滚动做到 ≥26% 的窗口约 **48%**——「经常够」不是「稳稳 3 年 1 倍」\n"
-        "- 历史回测 ≠ 未来。超额来自池内恰好有 NVDA/礼来 级赢家，不是机制永续"
+        f"回撤进度：{dd_gauge}  **{current_dd * 100:.1f}%** / 预算 −45%\n\n"
+        "- 贴近 −45% 时人工评估，**无自动减仓**\n"
+        "- 历史：2006-2026 **9.8% / −32.1%**；2019-2026 **13.5% / −32.1%**（QQQ+择时）\n"
+        "- 对照：满仓 QQQ 12.6%（回撤 −54%），满仓 SPY 7.6%（−53%）——择时的作用是砍回撤\n"
+        "- 3 年滚动中位 **8.4%**，最差 3 年 **−1.3%**\n"
+        "- 历史回测 ≠ 未来；这个策略没有 alpha，只做「趋势在就持有、不在就躲」"
     )
 
     return {
         "title": (
-            f"  成长动量·个股 月报 · {as_of.strftime('%Y-%m')} "
+            f"  QQQ+择时 月报 · {as_of.strftime('%Y-%m')} "
             f"｜{BRAKE_LABEL.get(brake, brake)}"
         ),
         "conclusion": conclusion,
@@ -544,7 +544,7 @@ def to_feishu_elements(report: dict) -> list:
         {"tag": "hr"},
         {"tag": "markdown", "content": f"**历史对照（vs 满仓 QQQ / SPY）**\n{report['bench_block']}"},
         {"tag": "hr"},
-        {"tag": "markdown", "content": "**策略逻辑（成长动量·个股）**\n" + "\n".join(report["strategy_lines"])},
+        {"tag": "markdown", "content": "**策略逻辑（QQQ+择时）**\n" + "\n".join(report["strategy_lines"])},
         {"tag": "hr"},
         {"tag": "markdown", "content": f"**风险（客观）**\n{report['risk_block']}"},
     ]
@@ -575,7 +575,7 @@ def format_plain(report: dict) -> str:
         "【历史对照（vs 满仓 QQQ / SPY）】",
         report["bench_block"],
         "",
-        "【策略逻辑（成长动量·个股）】",
+        "【策略逻辑（QQQ+择时）】",
         *report["strategy_lines"],
         "",
         "【风险（客观）】",
