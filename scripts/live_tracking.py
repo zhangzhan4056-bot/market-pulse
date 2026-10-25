@@ -68,17 +68,32 @@ def _bar(weight: float, width: int = 16) -> str:
     return "█" * n + "·" * (width - n)
 
 
-def _model_return(start: _date, end: _date) -> Optional[dict]:
-    """用生产策略从 start 重放到 end，返回模型区间收益与最大回撤。"""
+# 影子模型：每月同时记录，3 个月后用实盘数据决定是否替换生产
+SHADOW_MODELS = {
+    "QQQ+择时": "QQQTimingStrategy",
+    "双动量×满凯利": "DualMomentumFullKellyStrategy",
+    "QQQ+择时+波动目标": "VolTargetQQQStrategy",
+}
+
+
+def _model_return(start: _date, end: _date, factory_name: str = "QQQTimingStrategy") -> Optional[dict]:
+    """用指定策略从 start 重放到 end，返回区间收益与最大回撤。
+
+    每个模型按自己的宇宙加载数据（QQQ+择时只要 3 个标的，满凯利要 31 个 ETF）。
+    """
     import pandas as pd
 
     from core.backtest.engine import BacktestEngine
     from core.data.storage import DataStorage
-    from core.strategy.strategies import QQQTimingStrategy
+    from core.strategy import strategies as st_mod
+
+    factory = getattr(st_mod, factory_name)
+    strat = factory()
+    syms = set(strat.get_all_symbols()) | {"SPY", "SHY"}
 
     st = DataStorage()
     data = {}
-    for sym in ("SPY", "QQQ", "SHY"):
+    for sym in sorted(syms):
         df = st.load(sym, "2003-01-01", end.isoformat())
         if df is not None and not df.empty:
             d = df.copy()
@@ -87,14 +102,9 @@ def _model_return(start: _date, end: _date) -> Optional[dict]:
     if not data:
         return None
     eng = BacktestEngine(risk_free_rate=0.02, commission_rate=0.001, warmup_days=0)
-    res = eng.run(
-        QQQTimingStrategy(),
-        data,
-        start_date=start.isoformat(),
-        end_date=end.isoformat(),
-        rebalance_freq="M",
-        portfolio_dd_brake=False,
-    )
+    res = eng.run_comparison(
+        [strat], data, start_date=start.isoformat(), end_date=end.isoformat()
+    )[0]
     nav = res.equity_curve
     if nav is None or len(nav) < 2:
         return None
@@ -254,14 +264,16 @@ def build_report(
     if with_model:
         snap_dates = [s["date"] for s in snapshots]
         start = _date.fromisoformat(min(snap_dates)) if snap_dates else first_trade
-        m = _model_return(start, as_of)
-        if m:
-            A(f"- 模型同期（{m['start']} → {as_of.isoformat()}）：**{_pct(m['return'])}**，"
-              f"模型 MaxDD {m['max_dd'] * 100:.1f}%")
-            if live_twr is not None:
-                A(f"- 实盘 − 模型：**{_pct(live_twr - m['return'])}**（含滑点/费用/执行时点差异）")
-        else:
-            A("- 模型重放失败（数据不足）")
+        A(f"- 起点：{start.isoformat()}　（多模型并行，用于影子对比）")
+        for label, factory_name in SHADOW_MODELS.items():
+            m = _model_return(start, as_of, factory_name)
+            if not m:
+                A(f"- **{label}**：重放失败（数据不足）")
+                continue
+            diff = f"　实盘−模型 **{_pct(live_twr - m['return'])}**" if live_twr is not None else ""
+            A(
+                f"- **{label}**：{_pct(m['return'])}　MaxDD {m['max_dd'] * 100:.1f}%{diff}"
+            )
     A("")
 
     text = "\n".join(lines)

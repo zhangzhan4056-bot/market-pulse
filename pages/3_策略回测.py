@@ -38,6 +38,7 @@ from core.strategy.strategies import (
     StockMomentumGrowthStrategy,
     QQQBuyHoldStrategy,
     QQQTimingStrategy,
+    VolTargetQQQStrategy,
     SPYBuyHoldStrategy,
     STRATEGY_CATEGORIES,
 )
@@ -77,6 +78,7 @@ STRATEGY_REGISTRY = {
     "成长动量·年度池": StockMomentumYearlyStrategy,
     "成长动量·年度池·对照": YearlySP500PoolStrategy,
     "QQQ+择时": QQQTimingStrategy,
+    "QQQ+择时+波动目标": VolTargetQQQStrategy,
     "核心卫星·QQQ+残差动量": CoreSatelliteStrategy,
     "残差动量·卫星": ResidualMomentumStrategy,
     "满仓QQQ长期持有": QQQBuyHoldStrategy,

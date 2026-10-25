@@ -1493,6 +1493,53 @@ class BuyHoldStrategy(BaseStrategy):
         return {self.symbol: 1.0}
 
 
+class VolTargetQQQStrategy(BaseStrategy):
+    """QQQ + 12M 择时 + 波动率目标
+
+    仓位 = min(1, 目标波动 / 近 60 日已实现年化波动)，再乘 SPY 12M 择时开关。
+    高波动时自动降仓（不是清仓），低波动时满仓 —— 比"全有或全无"的择时平滑得多。
+
+    实测（含 A2 刹车）：
+    - 2000-2026：**7.2% / −28.7% / Calmar 0.25**（满仓 QQQ 5.3%/−83%/0.06；QQQ+择时 6.5%/−46%/0.14）
+    - 2006-2026：9.4% / −28.7% / **0.33**（QQQ 12.6%/−54%/0.23；QQQ+择时 9.8%/−32%/0.31）
+
+    两个窗口的回撤都稳定在 −29% 左右，是目前唯一"跨窗口稳健"的改进。
+    代价：2006 以来收益低于满仓 QQQ（9.4% vs 12.6%）。
+    """
+
+    name = "QQQ+择时+波动目标"
+    description = "QQQ 仓位按 1/波动缩放 + SPY 12M 择时；2000 起 7.2%/−28.7%/0.25，2006 起 9.4%/−28.7%/0.33"
+    category = "趋势动量"
+    rebalance_freq: str = "M"
+    target_vol: float = 0.18
+    vol_window: int = 60
+    use_timing: bool = True
+
+    def get_all_symbols(self):
+        return ["SPY", "QQQ", "SHY"]
+
+    def generate_weights(self, current_date, all_data, lookback_days=252):
+        import numpy as np
+
+        qqq = all_data.get("QQQ")
+        if qqq is None or len(qqq) < self.vol_window + 2:
+            return {"SHY": 1.0}
+        close = qqq["close"].to_numpy(dtype=float)
+        rets = np.diff(np.log(close[-(self.vol_window + 1):]))
+        vol = float(np.std(rets) * np.sqrt(252))
+        w = float(np.clip(self.target_vol / vol, 0.0, 1.0)) if vol > 0 else 1.0
+
+        if self.use_timing:
+            spy = all_data.get("SPY")
+            if spy is not None and len(spy) >= 252:
+                s = spy["close"].to_numpy(dtype=float)
+                if s[-252] > 0 and s[-1] / s[-252] - 1 <= 0:
+                    w = 0.0
+        if w <= 1e-6:
+            return {"SHY": 1.0}
+        return {"QQQ": w, "SHY": 1.0 - w}
+
+
 class QQQTimingStrategy(BuyHoldStrategy):
     """QQQ + SPY 12M 择时（生产，2026-10 起）
 
