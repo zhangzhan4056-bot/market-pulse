@@ -13,6 +13,7 @@ Cron (macOS):
 """
 
 import argparse
+import json
 import logging
 import re
 import shutil
@@ -806,6 +807,75 @@ def _send_13f_notification(storage, result: dict):
         logger.warning("  飞书通知发送失败")
 
 
+TIMING_STATE = Path(__file__).parent.parent / "data" / ".last_timing_signal.json"
+
+
+def check_timing_signal(dry_run: bool = False) -> dict:
+    """择时信号飞书提醒（生产 QQQ+择时的唯一规则）
+
+    触发条件（满足任一）：
+    1. 信号翻转（持 QQQ ↔ 换 SHY）——当天就推
+    2. 新的自然月第一次跑（每月确认一次）
+
+    数据滞后说明：daily_sync 在北京时间上午跑，此时美股上一交易日已收盘，
+    所以「月末最后交易日」的信号会在次日早上的同步里被看到。
+    """
+    from core.data.storage import DataStorage
+    from core.strategy.timing_signal import action_text, latest_signal
+
+    st = DataStorage()
+    spy = st.load("SPY")
+    if spy is None or spy.empty:
+        return {"skipped": "no_spy"}
+    spy = spy.copy()
+    spy["date"] = pd.to_datetime(spy["date"])
+    close = spy.set_index("date")["close"].sort_index()
+    cur = latest_signal(close)
+    if cur is None:
+        return {"skipped": "history_short"}
+
+    state = {}
+    if TIMING_STATE.exists():
+        try:
+            state = json.loads(TIMING_STATE.read_text())
+        except json.JSONDecodeError:
+            state = {}
+
+    last_bar_month = close.index[-1].strftime("%Y-%m")
+    flipped = state.get("risk_on") is not None and bool(state["risk_on"]) != cur["risk_on"]
+    month_due = state.get("pushed_month") != last_bar_month
+    if not (flipped or month_due):
+        return {"pushed": False, "risk_on": cur["risk_on"], "spy12m": cur["spy12m"]}
+
+    title = ("  择时信号翻转：" + ("持 QQQ" if cur["risk_on"] else "换 SHY")) if flipped \
+        else ("  月度择时确认：" + ("持 QQQ" if cur["risk_on"] else "换 SHY"))
+    elements = [
+        {"tag": "markdown", "content": f"**信号日期**：{cur['date'].date()}　**SPY 12M**：{cur['spy12m'] * 100:+.1f}%"},
+        {"tag": "hr"},
+        {"tag": "markdown", "content": f"**动作**：{action_text(cur['risk_on'])}"},
+        {"tag": "hr"},
+        {"tag": "markdown", "content": "纪律：月末收盘后确认 → 次月首个交易日执行 → 整月不动。"},
+    ]
+    if dry_run:
+        logger.info(f"[dry-run] 择时提醒 {title} | SPY12M {cur['spy12m']:+.2%}")
+        return {"pushed": False, "dry_run": True, "risk_on": cur["risk_on"]}
+
+    from core.data.notifier import FeishuNotifier
+
+    notifier = FeishuNotifier()
+    ok = notifier.send_card(title=title, elements=elements,
+                            severity="info" if cur["risk_on"] else "warning")
+    if ok:
+        TIMING_STATE.parent.mkdir(parents=True, exist_ok=True)
+        TIMING_STATE.write_text(json.dumps({
+            "risk_on": cur["risk_on"],
+            "signal_date": str(cur["date"].date()),
+            "pushed_month": last_bar_month,
+        }, ensure_ascii=False))
+        logger.info(f"  择时提醒已推送：{'持 QQQ' if cur['risk_on'] else '换 SHY'}")
+    return {"pushed": ok, "risk_on": cur["risk_on"], "spy12m": cur["spy12m"]}
+
+
 def maybe_send_monthly_report() -> None:
     """月初（每自然月第一次同步）推送飞书月报 + 写调仓单"""
     logger.info("[月报] 检查是否需要月初推送...")
@@ -900,6 +970,12 @@ def main():
 
     # 评估告警并推送
     alerts = evaluate_alerts(dm)
+
+    # 择时信号提醒（翻转当天推 + 每月确认一次）
+    try:
+        check_timing_signal()
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"择时提醒失败: {e}")
 
     # 月初飞书月报（每自然月第一次）
     maybe_send_monthly_report()
