@@ -18,7 +18,9 @@ import plotly.graph_objects as go
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.data.config import STRATEGY_UNIVERSE, GROWTH_UNIVERSE
+from core.strategy import pit_momentum as _pit_mod
 from core.strategy.pit_momentum import StockMomentumYearlyStrategy, load_master
+from core.strategy import strategies as _strat_mod
 from core.strategy.strategies import QQQTimingStrategy
 from core.data.manager import DataManager
 from core.scanner.scorer import (
@@ -359,30 +361,29 @@ def backtest_opportunities(
 # P3 策略回测复盘引擎
 # ============================================================
 
+# 与 P3 相同的防御式解析：改了 core/strategy/*.py 但 Streamlit 未重启时，
+# 缺的类只会少一行，不会让整个复盘页白屏。
+_P4_STRATEGY_ATTRS = [
+    "TrendFollowingStrategy", "TimeSeriesMomentumStrategy", "CTABreakoutStrategy",
+    "MomentumChandelierStrategy", "DualMomentumStrategy", "DualMomentumKellyStrategy",
+    "DualMomentumKellyFilterStrategy", "StockMomentumYearlyStrategy",
+    "QQQTimingStrategy", "QQQBuyHoldStrategy", "SPYBuyHoldStrategy",
+    "DualMomentumKellyCTASleeveStrategy", "DualMomentumKellyHedgeSleeveStrategy",
+    "RiskParityStrategy", "MinCorrelationStrategy", "TailRiskParityStrategy",
+    "DrawdownConstraintStrategy", "AntifragileStrategy", "AntifragileAggressiveStrategy",
+    "AntifragileWeeklyStrategy", "VolTargetQQQStrategy",
+]
+
+
 def _get_all_strategies():
     """获取在产策略实例（退役策略不进复盘排名）"""
-    return [
-        TrendFollowingStrategy(),
-        TimeSeriesMomentumStrategy(),
-        CTABreakoutStrategy(),
-        MomentumChandelierStrategy(),
-        DualMomentumStrategy(),
-        DualMomentumKellyStrategy(),
-        DualMomentumKellyFilterStrategy(),
-        StockMomentumYearlyStrategy(),
-        QQQTimingStrategy(),
-        QQQBuyHoldStrategy(),
-        SPYBuyHoldStrategy(),
-        DualMomentumKellyCTASleeveStrategy(),
-        DualMomentumKellyHedgeSleeveStrategy(),
-        RiskParityStrategy(),
-        MinCorrelationStrategy(),
-        TailRiskParityStrategy(),
-        DrawdownConstraintStrategy(),
-        AntifragileStrategy(),
-        AntifragileAggressiveStrategy(),
-        AntifragileWeeklyStrategy(),
-    ]
+    out = []
+    for attr in _P4_STRATEGY_ATTRS:
+        cls = getattr(_strat_mod, attr, None) or getattr(_pit_mod, attr, None)
+        if cls is None:
+            continue
+        out.append(cls())
+    return out
 
 
 def _spy_benchmark_result(spy_df: pd.DataFrame, start_date: str,
