@@ -3,6 +3,7 @@
 对比多种资产配置策略的历史表现，发现最优策略组合。
 """
 
+import os
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ import pandas as pd
 # 添加项目根目录到 path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core.data.config import CASH_PROXY, STRATEGY_UNIVERSE
+from core.data.config import CASH_PROXY, STRATEGY_UNIVERSE, get_api_key
 from core.data.manager import DataManager
 from core.strategy import strategies as _strat_mod
 from core.strategy.strategies import STRATEGY_CATEGORIES
@@ -33,6 +34,11 @@ DEFAULT_SELECTED = {
     "满仓QQQ长期持有",      # 基准
 }
 DEFAULT_START = datetime(2006, 1, 1)
+
+# 云端没有 API key / 磁盘是临时的：补数只会卡住页面，必须跳过
+_IS_CLOUD = os.environ.get("MARKET_PULSE_CLOUD") == "1"
+_API_OK = bool(get_api_key())
+_CAN_REFRESH = _API_OK and not _IS_CLOUD
 
 # 页面配置
 st.set_page_config(
@@ -286,7 +292,7 @@ def run_backtests(
     # 加载：只要选了成长动量就要把个股宇宙读进来（本地库，快）
     need_stocks = any(name.startswith("成长动量") for name in strategy_names)
     stock_syms = _growth_symbols_for(strategy_names) if need_stocks else []
-    if need_stocks and refresh_data:
+    if need_stocks and refresh_data and _CAN_REFRESH:
         try:
             stale = dm.us_stocks_need_refresh(load_start, end_date, symbols=stock_syms)
             if stale:
@@ -651,7 +657,7 @@ def main():
 
         refresh_data = st.checkbox(
             "回测前补最新数据（默认开）",
-            value=True,
+            value=_CAN_REFRESH,
             help="勾选后先补齐过旧的行情（个股策略最多补 10 只，8 秒/只）；"
                  "纯 ETF 策略下是秒级空操作。结果会按天缓存，重复打开页面不再重算。",
         )
@@ -679,6 +685,7 @@ def main():
 
     # 首次进入自动跑一遍；同一天再次打开直接命中缓存（毫秒级）
     need_stocks = any(name.startswith("成长动量") for name in selected_strategies)
+    refresh_data = refresh_data and _CAN_REFRESH
     use_cache = not (refresh_data and need_stocks)
     today_key = datetime.now().strftime("%Y-%m-%d")
 

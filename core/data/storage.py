@@ -2,6 +2,7 @@
 
 import logging
 import sqlite3
+import os
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional
@@ -9,7 +10,13 @@ from typing import Dict, Optional
 import pandas as pd
 
 # 数据库路径
-DB_PATH = Path(__file__).parent.parent.parent / "data" / "market_pulse.db"
+# 允许用环境变量指向别的库（云端引导建临时库 / 测试用）
+DB_PATH = Path(
+    os.environ.get(
+        "MARKET_PULSE_DB",
+        str(Path(__file__).parent.parent.parent / "data" / "market_pulse.db"),
+    )
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +101,20 @@ class DataStorage:
                 count += 1
             return count
 
+    def _price_columns(self) -> list:
+        """price_daily 实际存在的列（本地全量库有 OHLCV，云端精简库可能只有 close/volume）"""
+        cached = getattr(self, "_cols_cache", None)
+        if cached is not None:
+            return cached
+        try:
+            with sqlite3.connect(self.db_path) as con:
+                cols = [r[1] for r in con.execute("PRAGMA table_info(price_daily)")]
+        except sqlite3.Error:
+            cols = []
+        ordered = [c for c in ("date", "open", "high", "low", "close", "volume") if c in cols]
+        self._cols_cache = ordered or ["date", "close"]
+        return self._cols_cache
+
     def load(
         self,
         symbol: str,
@@ -122,9 +143,11 @@ class DataStorage:
             logger.warning("symbol %s 在黑名单里，返回空数据", symbol)
             return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
 
+        # 云端精简库只有 symbol/date/close/volume，这里按实际列自适应，
+        # 避免"本地能跑、云端报 no such column: open"
+        select_cols = self._price_columns()
         query = (
-            "SELECT date, open, high, low, close, volume FROM price_daily "
-            "WHERE symbol = ? AND close > 0"
+            f"SELECT {', '.join(select_cols)} FROM price_daily WHERE symbol = ? AND close > 0"
         )
         params: list = [symbol]
 
