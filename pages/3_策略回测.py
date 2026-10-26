@@ -16,39 +16,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.data.config import CASH_PROXY, STRATEGY_UNIVERSE
 from core.data.manager import DataManager
-from core.strategy.strategies import (
-    TrendFollowingStrategy,
-    TimeSeriesMomentumStrategy,
-    CTABreakoutStrategy,
-    MomentumChandelierStrategy,
-    RiskParityStrategy,
-    MinCorrelationStrategy,
-    DualMomentumStrategy,
-    DrawdownControlStrategy,
-    DualMomentumFullKellyStrategy,
-    DualMomentumKellyStrategy,
-    DualMomentumKellyFilterStrategy,
-    DualMomentumKellyCTASleeveStrategy,
-    DualMomentumKellyHedgeSleeveStrategy,
-    AntifragileStrategy,
-    AntifragileAggressiveStrategy,
-    AntifragileWeeklyStrategy,
-    TailRiskParityStrategy,
-    DrawdownConstraintStrategy,
-    StockMomentumGrowthStrategy,
-    QQQBuyHoldStrategy,
-    QQQTimingStrategy,
-    VolTargetQQQStrategy,
-    SPYBuyHoldStrategy,
-    STRATEGY_CATEGORIES,
-)
+from core.strategy import strategies as _strat_mod
+from core.strategy.strategies import STRATEGY_CATEGORIES
 from core.backtest import BacktestEngine, BacktestResult
-from core.strategy.pit_momentum import (
-    CoreSatelliteStrategy,
-    ResidualMomentumStrategy,
-    StockMomentumYearlyStrategy,
-    YearlySP500PoolStrategy,
-)
+from core.strategy import pit_momentum as _pit_mod
 from app.components.charts import create_multi_line_chart, create_drawdown_chart
 from app.components.tooltips import (
     ANNUAL_RETURN, TOTAL_RETURN, MAX_DRAWDOWN,
@@ -63,34 +34,54 @@ st.set_page_config(
 )
 
 # 策略注册表（按分类排序）
-STRATEGY_REGISTRY = {
-    "趋势跟踪策略": TrendFollowingStrategy,
-    "TSMOM 趋势跟随": TimeSeriesMomentumStrategy,
-    "CTA 突破跟随": CTABreakoutStrategy,
-    "动量吊灯跟随": MomentumChandelierStrategy,
-    "双动量策略": DualMomentumStrategy,
-    "回撤控制策略": DrawdownControlStrategy,
-    "双动量×凯利": DualMomentumKellyStrategy,
-    "双动量×满凯利": DualMomentumFullKellyStrategy,
-    "凯利·门槛8%": DualMomentumKellyFilterStrategy,
-    "凯利·70/30 CTA": DualMomentumKellyCTASleeveStrategy,
-    "凯利·70/30 反脆弱": DualMomentumKellyHedgeSleeveStrategy,
-    "成长动量·年度池": StockMomentumYearlyStrategy,
-    "成长动量·年度池·对照": YearlySP500PoolStrategy,
-    "QQQ+择时": QQQTimingStrategy,
-    "QQQ+择时+波动目标": VolTargetQQQStrategy,
-    "核心卫星·QQQ+残差动量": CoreSatelliteStrategy,
-    "残差动量·卫星": ResidualMomentumStrategy,
-    "满仓QQQ长期持有": QQQBuyHoldStrategy,
-    "满仓SPY长期持有": SPYBuyHoldStrategy,
-    "风险平价策略": RiskParityStrategy,
-    "低相关性组合策略": MinCorrelationStrategy,
-    "尾部风险平价": TailRiskParityStrategy,
-    "回撤约束优化": DrawdownConstraintStrategy,
-    "反脆弱策略": AntifragileStrategy,
-    "反脆弱激进版": AntifragileAggressiveStrategy,
-    "反脆弱周频版": AntifragileWeeklyStrategy,
+# 策略注册表：**按属性名解析**，缺类时跳过而不是整页报错
+#
+# 为什么不用 `from ... import XxxStrategy`：
+# 1) Streamlit 只在页面脚本重跑时重载本文件，不会重载已 import 的 core 模块；
+#    改了 strategies.py 却忘了重启服务时，硬 import 会让整页白屏。
+# 2) 新增/重命名策略时，这里漏改一个名字只会少一个选项，不会炸整个页面。
+_REGISTRY_SPEC = {
+    "趋势跟踪策略": "TrendFollowingStrategy",
+    "TSMOM 趋势跟随": "TimeSeriesMomentumStrategy",
+    "CTA 突破跟随": "CTABreakoutStrategy",
+    "动量吊灯跟随": "MomentumChandelierStrategy",
+    "双动量策略": "DualMomentumStrategy",
+    "回撤控制策略": "DrawdownControlStrategy",
+    "双动量×凯利": "DualMomentumKellyStrategy",
+    "双动量×满凯利": "DualMomentumFullKellyStrategy",
+    "凯利·门槛8%": "DualMomentumKellyFilterStrategy",
+    "凯利·70/30 CTA": "DualMomentumKellyCTASleeveStrategy",
+    "凯利·70/30 反脆弱": "DualMomentumKellyHedgeSleeveStrategy",
+    "成长动量·年度池": "StockMomentumYearlyStrategy",
+    "成长动量·年度池·对照": "YearlySP500PoolStrategy",
+    "QQQ+择时": "QQQTimingStrategy",
+    "QQQ+择时+波动目标": "VolTargetQQQStrategy",
+    "核心卫星·QQQ+残差动量": "CoreSatelliteStrategy",
+    "残差动量·卫星": "ResidualMomentumStrategy",
+    "满仓QQQ长期持有": "QQQBuyHoldStrategy",
+    "满仓SPY长期持有": "SPYBuyHoldStrategy",
+    "风险平价策略": "RiskParityStrategy",
+    "低相关性组合策略": "MinCorrelationStrategy",
+    "尾部风险平价": "TailRiskParityStrategy",
+    "回撤约束优化": "DrawdownConstraintStrategy",
+    "反脆弱策略": "AntifragileStrategy",
+    "反脆弱激进版": "AntifragileAggressiveStrategy",
+    "反脆弱周频版": "AntifragileWeeklyStrategy",
 }
+
+STRATEGY_REGISTRY: Dict[str, type] = {}
+_MISSING_STRATEGIES: List[str] = []
+def _resolve_strategy(attr: str):
+    """先在 strategies 里找，再在 pit_momentum 里找（年度池/残差系列在后者）"""
+    return getattr(_strat_mod, attr, None) or getattr(_pit_mod, attr, None)
+
+
+for _label, _attr in _REGISTRY_SPEC.items():
+    _cls = _resolve_strategy(_attr)
+    if _cls is None:
+        _MISSING_STRATEGIES.append(f"{_label}({_attr})")
+    else:
+        STRATEGY_REGISTRY[_label] = _cls
 
 # 按分类分组的策略顺序
 CATEGORY_ORDER = ["趋势跟随", "趋势动量", "风险配置", "反脆弱"]
@@ -541,6 +532,14 @@ def _render_strategy_status():
 def main():
     st.title("  策略回测")
     st.caption("策略发现与历史表现对比")
+
+    if _MISSING_STRATEGIES:
+        st.warning(
+            "以下策略类在当前代码里找不到（已跳过，不影响其它策略）："
+            + "、".join(_MISSING_STRATEGIES)
+            + "　—— 通常是改了 `core/strategy/*.py` 后 Streamlit 进程未重启，"
+            "刷新页面或重启 `streamlit run` 即可。"
+        )
 
     with st.expander("  策略全景（全部策略状态，点开看）", expanded=False):
         _render_strategy_status()
