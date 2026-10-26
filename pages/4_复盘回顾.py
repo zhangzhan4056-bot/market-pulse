@@ -92,7 +92,7 @@ HORIZON_OPTIONS = {
 
 # 生产策略 = P3/月报/调仓单实际在用的那一个。P4 的「推荐」一律指它，
 # 不能拿夏普榜第一当推荐——低波底仓（风险平价）会系统性霸榜。
-PRODUCTION_STRATEGY_NAME = "QQQ+择时"
+PRODUCTION_STRATEGY_NAME = "QQQ+择时+波动目标"
 
 # 角色标注：让「谁更好」不再被夏普误导
 _STRATEGY_ROLES = {

@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.data.manager import DataManager
 from core.data.config import CASH_PROXY, CN_SYMBOLS
-from core.strategy.strategies import QQQTimingStrategy
+from core.strategy.strategies import VolTargetQQQStrategy
 from core.backtest.engine import BacktestEngine
 
 # 双账户拆分（路径 1）
@@ -56,7 +56,7 @@ def build_monthly_allocation(end: Optional[str] = None) -> dict:
     """
     dm = DataManager()
     end = end or datetime.now().strftime("%Y-%m-%d")
-    strategy = QQQTimingStrategy()
+    strategy = VolTargetQQQStrategy()
 
     all_data = {}
     for symbol in ("SPY", "QQQ", "SHY"):

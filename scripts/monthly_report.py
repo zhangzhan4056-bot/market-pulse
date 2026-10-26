@@ -48,11 +48,13 @@ BRAKE_HINT = {
 }
 
 # 策略逻辑说明（固定文案，口径要简单）
+PRODUCTION_STRATEGY_NAME = "QQQ+择时+波动目标"
+
 STRATEGY_LOGIC_LINES = [
     "- **选什么**：不选股。只持 **QQQ（纳斯达克100）** 或 **SHY（1-3年美债）**",
-    "- **什么时候持 QQQ**：SPY 过去 **252 个交易日涨幅 > 0**",
-    "- **什么时候空仓**：SPY 12 个月转负 → **100% 换成 SHY**",
-    "- **买多少**：满仓单一标的，不分批、不加杠杆",
+    "- **方向**：SPY 过去 **252 个交易日涨幅 > 0** 才持有 QQQ，转负则 **100% 换 SHY**",
+    "- **仓位**：QQQ 权重 = **min(1, 18% ÷ QQQ 近 60 日年化波动)**，余下进 SHY",
+    "- **买多少**：波动低（<18%）时满仓，波动高（如 30%）时只拿 60%，**不加杠杆、不分批**",
     "- **为什么这么简单**：在修正后的真实 S&P 成分池上，个股动量 2006-2026 只有 6.5%/−38%，"
     "而这条两行规则是 **9.8%/−32%**（Calmar 0.31 vs 0.17）。动量在大盘股上没有超额",
 ]
@@ -371,15 +373,15 @@ def build_report(alloc: dict) -> dict:
     diffs = diff_holdings(prev_w, weights)
     hist = history_rows(alloc["weight_history"], weights, as_of, months=6)
 
-    # 一句话结论 — 标题/结论都钉死「QQQ+择时」
+    # 一句话结论 — 标题/结论都钉死「QQQ+择时+波动目标」
     strategy = alloc["strategy"]
     strategy_name = strategy.name
-    if strategy_name != "QQQ+择时":
+    if strategy_name != PRODUCTION_STRATEGY_NAME:
         raise RuntimeError(
-            f"生产策略不是 QQQ+择时（当前 {strategy_name}），拒绝出月报"
+            f"生产策略不是 {PRODUCTION_STRATEGY_NAME}（当前 {strategy_name}），拒绝出月报"
         )
     conclusion = (
-        f"生产策略 **QQQ+择时**（SPY 12M>0 满仓 QQQ，否则满仓 SHY）　"
+        f"生产策略 **{PRODUCTION_STRATEGY_NAME}**（SPY 12M>0 + 仓位=18%/波动，否则空仓短债）　"
         f"**{BRAKE_LABEL.get(brake, brake)}**　"
         f"模型回撤 {current_dd * 100:.1f}%　回撤预算 −45%"
     )
@@ -539,7 +541,8 @@ def build_report(alloc: dict) -> dict:
     risk_block = (
         f"回撤进度：{dd_gauge}  **{current_dd * 100:.1f}%** / 预算 −45%\n\n"
         "- 贴近 −45% 时人工评估，**无自动减仓**\n"
-        "- 历史：2006-2026 **9.8% / −32.1%**；2019-2026 **13.5% / −32.1%**（QQQ+择时）\n"
+        "- 历史：2006-2026 **9.4% / −28.7%**；2019-2026 **11.5% / −28.7%**（QQQ+择时+波动目标）\n"
+        "- 对照：QQQ+择时 9.8%/−32.1%；满仓 QQQ 12.6%/−54%\n"
         "- 对照：满仓 QQQ 12.6%（回撤 −54%），满仓 SPY 7.6%（−53%）——择时的作用是砍回撤\n"
         "- 3 年滚动中位 **8.4%**，最差 3 年 **−1.3%**\n"
         "- 历史回测 ≠ 未来；这个策略没有 alpha，只做「趋势在就持有、不在就躲」"
