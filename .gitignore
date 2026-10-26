@@ -59,3 +59,5 @@ data/research/universe/backup_*/
 data/.last_timing_signal.json
 data/research/backfill_state.json
 data/sweep_growth*.csv
+# launchd 配置含飞书 webhook，只保留 .example 模板
+scripts/com.market-pulse.daily-sync.plist

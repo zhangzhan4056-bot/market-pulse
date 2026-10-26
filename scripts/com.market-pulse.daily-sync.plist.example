@@ -43,7 +43,7 @@
     <key>EnvironmentVariables</key>
     <dict>
         <key>FEISHU_WEBHOOK_URL</key>
-        <string>https://open.feishu.cn/open-apis/bot/v2/hook/81de6c94-b4fc-49c9-9090-bedeae764a22</string>
+        <string>https://open.feishu.cn/open-apis/bot/v2/hook/REPLACE_WITH_YOUR_HOOK</string>
     </dict>
     <key>StandardOutPath</key>
     <string>/tmp/market-pulse-sync.log</string>
