@@ -26,6 +26,14 @@ from app.components.tooltips import (
     SHARPE_RATIO, VOLATILITY, WIN_RATE, tip_icon,
 )
 
+# 默认只跑核心对比组（全部 26 个跑一遍要 30-60 秒；其余按需勾选）
+DEFAULT_SELECTED = {
+    "QQQ+择时+波动目标",   # 生产
+    "QQQ+择时",            # 对照
+    "满仓QQQ长期持有",      # 基准
+}
+DEFAULT_START = datetime(2006, 1, 1)
+
 # 页面配置
 st.set_page_config(
     page_title="策略回测 - Market Pulse",
@@ -229,6 +237,24 @@ def _universe_coverage(
             )
     overall = min(coverages) if coverages else 1.0
     return notes, overall
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _run_backtests_cached(
+    names: tuple, start: str, end: str, rf: float, commission: float, day: str
+):
+    """按天缓存回测结果：同一天重复打开页面直接命中，切换参数才重算。
+
+    `day` 参与 key → 每天自动失效，不会用到昨天的曲线。
+    """
+    return run_backtests(
+        list(names),
+        start_date=start,
+        end_date=end,
+        risk_free_rate=rf,
+        commission_rate=commission,
+        refresh_data=False,
+    )
 
 
 def run_backtests(
@@ -554,8 +580,8 @@ def main():
         with col_start:
             backtest_start = st.date_input(
                 "起始日期",
-                value=datetime(2020, 1, 1),
-                min_value=datetime(2006, 1, 1),
+                value=DEFAULT_START,
+                min_value=datetime(2005, 1, 1),
                 max_value=datetime.now(),
             )
         with col_end:
@@ -604,7 +630,9 @@ def main():
                 if cls.category == cat_key
             ]
             for name in cat_strategies:
-                if st.checkbox(name, value=True, key=f"cb_{name}"):
+                if st.checkbox(
+                    name, value=name in DEFAULT_SELECTED, key=f"cb_{name}"
+                ):
                     selected_strategies.append(name)
             st.caption(cat["description"])
             # 反脆弱策略数据来源提示
@@ -622,12 +650,13 @@ def main():
             st.divider()
 
         refresh_data = st.checkbox(
-            "回测前补最新数据",
-            value=False,
-            help="默认只读本地库（秒级）。勾选后会为缺失最新行情的标的调用 API（8 秒/只，最多 10 只）。",
+            "回测前补最新数据（默认开）",
+            value=True,
+            help="勾选后先补齐过旧的行情（个股策略最多补 10 只，8 秒/只）；"
+                 "纯 ETF 策略下是秒级空操作。结果会按天缓存，重复打开页面不再重算。",
         )
 
-        run_clicked = st.button("  运行回测", use_container_width=True, type="primary")
+        run_clicked = st.button("  重新计算（清缓存）", use_container_width=True, type="primary")
 
         # 数据诊断
         with st.expander("  数据诊断"):
@@ -643,48 +672,41 @@ def main():
         st.info("请在侧边栏选择至少一个策略")
         return
 
-    if not run_clicked:
-        st.info("点击侧边栏「运行回测」开始策略对比")
+    if run_clicked:
+        # 手动重算 = 明确要求最新结果，清掉当天缓存
+        _run_backtests_cached.clear()
+        _load_all_assets_cached.clear()
 
-        # 展示分类知识卡片
-        st.subheader("策略分类速查")
-        cols = st.columns(len(CATEGORY_ORDER))
-        for i, cat_key in enumerate(CATEGORY_ORDER):
-            cat = STRATEGY_CATEGORIES[cat_key]
-            with cols[i]:
-                st.markdown(f"### {cat['label']}")
-                st.markdown(f"**{cat['subtitle']}**")
-                st.caption(cat["description"])
-                st.markdown(f"**市场表现**: {cat['market_view']}")
-                # 列出该分类下的策略
-                cat_strategies = [
-                    name for name, cls in STRATEGY_REGISTRY.items()
-                    if cls.category == cat_key and name in selected_strategies
-                ]
-                for name in cat_strategies:
-                    cls = STRATEGY_REGISTRY[name]
-                    st.markdown(f"- {cls.name}")
+    # 首次进入自动跑一遍；同一天再次打开直接命中缓存（毫秒级）
+    need_stocks = any(name.startswith("成长动量") for name in selected_strategies)
+    use_cache = not (refresh_data and need_stocks)
+    today_key = datetime.now().strftime("%Y-%m-%d")
 
-        st.divider()
+    with st.spinner("计算回测中（首次约 5-20 秒，之后同一天秒开）…"):
+        if use_cache:
+            results, data_notes = _run_backtests_cached(
+                tuple(selected_strategies),
+                backtest_start.strftime("%Y-%m-%d"),
+                backtest_end.strftime("%Y-%m-%d"),
+                risk_free_rate,
+                commission_rate,
+                today_key,
+            )
+        else:
+            results, data_notes = run_backtests(
+                selected_strategies,
+                start_date=backtest_start.strftime("%Y-%m-%d"),
+                end_date=backtest_end.strftime("%Y-%m-%d"),
+                risk_free_rate=risk_free_rate,
+                commission_rate=commission_rate,
+                refresh_data=True,
+            )
 
-        # 展示选中策略说明
-        st.subheader("选中策略说明")
-        for name in selected_strategies:
-            cls = STRATEGY_REGISTRY[name]
-            cat = STRATEGY_CATEGORIES.get(cls.category, {})
-            st.markdown(f"**{cls.name}** `[{cat.get('label', '')}]` — {cls.description}")
-        return
-
-    # 运行回测
-    with st.spinner("正在运行回测，请稍候..."):
-        results, data_notes = run_backtests(
-            selected_strategies,
-            start_date=backtest_start.strftime("%Y-%m-%d"),
-            end_date=backtest_end.strftime("%Y-%m-%d"),
-            risk_free_rate=risk_free_rate,
-            commission_rate=commission_rate,
-            refresh_data=refresh_data,
-        )
+    st.caption(
+        f"回测区间 **{backtest_start:%Y-%m-%d} → {backtest_end:%Y-%m-%d}**　"
+        f"策略 {len(selected_strategies)} 个　"
+        f"{'（缓存命中，改参数或点「重新计算」会重跑）' if use_cache else '（含数据补拉）'}"
+    )
 
     for note in data_notes:
         if note.startswith("⚠️"):
