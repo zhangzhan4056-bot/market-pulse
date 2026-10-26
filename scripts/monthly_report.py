@@ -58,6 +58,43 @@ STRATEGY_LOGIC_LINES = [
 ]
 
 
+def shadow_sleeve_lines() -> list:
+    """并行影子的当前仓位（C：QQQ+择时+波动目标）
+
+    只在月报里多两行，不改变生产调仓单（生产仍是 A）。
+    """
+    try:
+        import numpy as np
+
+        from core.data.storage import DataStorage
+
+        st = DataStorage()
+        q = st.load("QQQ")
+        spy = st.load("SPY")
+        if q is None or q.empty or spy is None or spy.empty:
+            return []
+        q = q.copy()
+        q["date"] = pd.to_datetime(q["date"])
+        q = q.sort_values("date")
+        spy = spy.copy()
+        spy["date"] = pd.to_datetime(spy["date"])
+        spy = spy.sort_values("date")
+        c = q["close"].to_numpy(dtype=float)
+        s = spy["close"].to_numpy(dtype=float)
+        if len(c) < 62 or len(s) < 253:
+            return []
+        vol = float(np.std(np.diff(np.log(c[-61:]))) * np.sqrt(252))
+        r12 = float(s[-1] / s[-252] - 1)
+        w = float(np.clip(0.18 / vol, 0, 1)) if r12 > 0 and vol > 0 else 0.0
+        return [
+            f"- **并行影子（C：QQQ+择时+波动目标）**：QQQ 60 日波动 **{vol:.1%}**，"
+            f"SPY 12M **{r12:+.1%}** → QQQ **{w:.0%}** / SHY **{1 - w:.0%}**",
+            "- 影子只做记录、不改调仓单；并行满 1 个月后按实盘跟踪结果决定是否切换",
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def yearly_dd_map(equity_curve) -> dict:
     """从模型净值按自然年切最大回撤（收益对照走 bench_yearly）。"""
     if equity_curve is None or len(equity_curve) < 2:
@@ -520,7 +557,7 @@ def build_report(alloc: dict) -> dict:
         "exec_lines": exec_lines,
         "hist_block": hist_block,
         "bench_block": bench_block,
-        "strategy_lines": STRATEGY_LOGIC_LINES,
+        "strategy_lines": STRATEGY_LOGIC_LINES + shadow_sleeve_lines(),
         "risk_block": risk_block,
         "severity": "warning" if brake != "none" else "info",
     }
