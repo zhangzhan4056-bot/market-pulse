@@ -79,6 +79,58 @@ OPP_CONFIG = {
 }
 
 
+def _render_cockpit(dm: DataManager):
+    """驾驶舱：一屏回答「现在什么状态、该拿多少仓、什么时候再看」"""
+    import numpy as np
+
+    end = datetime.now().strftime("%Y-%m-%d")
+    start = (datetime.now() - timedelta(days=520)).strftime("%Y-%m-%d")
+    spy = dm.load("SPY", start, end)
+    qqq = dm.load("QQQ", start, end)
+    if spy is None or spy.empty or len(spy) < 253 or qqq is None or len(qqq) < 62:
+        st.info("行情不足 252 个交易日，无法计算择时信号（请先在「市场全景」补数据）")
+        return
+
+    s_close = spy["close"].to_numpy(dtype=float)
+    q_close = qqq["close"].to_numpy(dtype=float)
+    r12 = float(s_close[-1] / s_close[-252] - 1)
+    vol60 = float(np.std(np.diff(np.log(q_close[-61:]))) * np.sqrt(252))
+    target_vol = 0.18
+    risk_on = r12 > 0
+    weight = float(np.clip(target_vol / vol60, 0, 1)) if risk_on and vol60 > 0 else 0.0
+
+    last_date = pd.to_datetime(spy["date"].iloc[-1]).date()
+
+    # 下次检查日：下个月第一个工作日（月末收盘后确认）
+    today = datetime.now().date()
+    nxt = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    days_to_check = (nxt - today).days
+
+    st.subheader("  本月动作")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("SPY 12M", f"{r12:+.1%}", "趋势在" if risk_on else "趋势破")
+    c2.metric("QQQ 60日波动", f"{vol60:.1%}", f"目标 {target_vol:.0%}")
+    c3.metric("目标仓位", f"{weight:.0%}", "QQQ / 余下 SHY")
+    c4.metric("数据截至", str(last_date), f"{days_to_check} 天后复查")
+
+    if not risk_on:
+        st.error(f"**动作：清空 QQQ，全部换 SHY / 货基**（SPY 12M = {r12:+.1%} < 0）")
+    elif weight >= 0.99:
+        st.success(f"**动作：QQQ 满仓**（波动 {vol60:.1%} ≤ 目标 {target_vol:.0%}）")
+    else:
+        st.warning(
+            f"**动作：QQQ {weight:.0%} / SHY {1 - weight:.0%}**"
+            f"（波动 {vol60:.1%} > 目标 {target_vol:.0%}，按比例降仓）"
+        )
+
+    st.caption(
+        "规则：SPY 252 日涨幅 > 0 才持有 QQQ；QQQ 权重 = min(1, 18% ÷ 60 日年化波动)。"
+        "每月最后一个交易日收盘后确认，次月首个交易日执行，整月不动。"
+    )
+
+
 def _render_decision_panel(dm: DataManager):
     """渲染决策面板：体制 + 推荐策略 + 行动资产列表"""
     # ---- 检测体制 ----
@@ -584,10 +636,13 @@ def main():
     # 风险预警横幅
     _render_alert_banner()
 
-    # 区块 1: 决策面板（体制 + 推荐策略 + 行动资产）
-    _render_decision_panel(dm)
+    # 驾驶舱：第一屏回答「本月该做什么」
+    _render_cockpit(dm)
 
     st.divider()
+
+    # 旧的「体制 + 推荐策略 + 行动资产」面板已下线：
+    # 生产是 QQQ+择时+波动目标（不选股），和扫描驱动的推荐会打架，统一以驾驶舱为准。
 
     # 区块 2: 关键资产快照
     st.subheader("  关键资产")
