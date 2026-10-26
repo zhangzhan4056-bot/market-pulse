@@ -810,6 +810,65 @@ def _send_13f_notification(storage, result: dict):
 TIMING_STATE = Path(__file__).parent.parent / "data" / ".last_timing_signal.json"
 
 
+DB_BACKUP_DIR = Path(__file__).parent.parent / "data" / "backups"
+
+
+def backup_database(keep: int = 4) -> None:
+    """每周日备份一次数据库，只保留最近 N 份（SQLite 用 backup API，避免复制到写一半的库）"""
+    import datetime as _dt
+    import sqlite3
+
+    from core.data.storage import DB_PATH
+
+    if not DB_PATH.exists():
+        return
+    DB_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    today = _dt.date.today()
+    if today.weekday() != 6:  # 只在周日跑
+        return
+    target = DB_BACKUP_DIR / f"market_pulse_{today:%Y%m%d}.db"
+    if target.exists():
+        return
+    try:
+        with sqlite3.connect(str(DB_PATH)) as src, sqlite3.connect(str(target)) as dst:
+            src.backup(dst)
+        backups = sorted(DB_BACKUP_DIR.glob("market_pulse_*.db"))
+        for old in backups[:-keep]:
+            old.unlink()
+        logger.info(f"数据库已备份到 {target.name}（保留 {min(len(backups), keep)} 份）")
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"数据库备份失败: {e}")
+
+
+def run_data_quality_check() -> None:
+    """把数据质量检查接进每日同步：出现 critical 就推飞书"""
+    import subprocess
+
+    script = Path(__file__).parent / "check_data_quality.py"
+    if not script.exists():
+        return
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True, timeout=180
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"数据质量检查执行失败: {e}")
+        return
+    if proc.returncode != 0:
+        tail = (proc.stdout or proc.stderr or "").strip().splitlines()[-12:]
+        logger.warning("数据质量检查发现问题：\n" + "\n".join(tail))
+        try:
+            from core.data.notifier import FeishuNotifier
+
+            FeishuNotifier().send_card(
+                title="  数据质量检查未通过",
+                elements=[{"tag": "markdown", "content": "```\n" + "\n".join(tail) + "\n```"}],
+                severity="warning",
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"数据质量告警推送失败: {e}")
+
+
 def check_timing_signal(dry_run: bool = False) -> dict:
     """择时信号飞书提醒（生产 QQQ+择时的唯一规则）
 
@@ -937,11 +996,8 @@ def evaluate_alerts(dm: DataManager) -> list:
         return []
 
 
-def main():
-    args = parse_args()
+def _main_body(args) -> None:
     start_time = time.time()
-
-    logger.info("=== Market Pulse 每日同步 ===")
 
     if args.export_only:
         export_snapshot()
@@ -980,11 +1036,41 @@ def main():
     # 月初飞书月报（每自然月第一次）
     maybe_send_monthly_report()
 
+    # 数据质量检查（critical 推飞书）
+    run_data_quality_check()
+
+    # 每周日备份数据库
+    backup_database()
+
     # 导出 snapshot
     export_snapshot()
 
     elapsed = time.time() - start_time
     logger.info(f"=== 完成，耗时 {elapsed:.0f} 秒 ===")
+
+
+def main():
+    args = parse_args()
+    logger.info("=== Market Pulse 每日同步 ===")
+    try:
+        _main_body(args)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("每日同步失败")
+        try:
+            from core.data.notifier import FeishuNotifier
+
+            FeishuNotifier().send_card(
+                title="  每日同步失败",
+                elements=[{
+                    "tag": "markdown",
+                    "content": f"**异常**：{type(e).__name__}: {str(e)[:300]}\n\n"
+                               "请检查 `scripts/daily_sync.py` 日志。",
+                }],
+                severity="critical",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        raise
 
 
 if __name__ == "__main__":

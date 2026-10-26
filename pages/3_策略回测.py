@@ -125,6 +125,24 @@ def load_all_assets(
     return data
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
+def _load_all_assets_cached(
+    start: str, end: str, growth: tuple, extra: tuple
+) -> Dict[str, pd.DataFrame]:
+    """带缓存的资产加载（key 用不可变的 tuple；TTL 30 分钟）
+
+    原来每次重跑都要从 SQLite 拉 600+ 只票，首屏 5-10 秒；缓存后切换参数几乎瞬时。
+    """
+    dm = get_data_manager()
+    return load_all_assets(
+        dm,
+        start_date=start,
+        end_date=end,
+        growth_symbols=list(growth) or None,
+        extra_symbols=list(extra) or None,
+    )
+
+
 def _growth_symbols_for(strategy_names: List[str]) -> List[str]:
     """收集选中策略的个股池（含 SPY/QQQ/SHY 防御腿）。"""
     needed = set()
@@ -290,12 +308,14 @@ def run_backtests(
             import logging
             logging.getLogger(__name__).error(f"预取美股个股失败: {e}")
 
-    # 加载数据
-    all_data = load_all_assets(
-        dm,
-        start_date=load_start,
-        end_date=end_date,
-        growth_symbols=stock_syms,
+    # 加载数据（缓存 30 分钟；勾选「回测前补最新数据」时会自动清缓存）
+    if refresh_data:
+        _load_all_assets_cached.clear()
+    all_data = _load_all_assets_cached(
+        load_start,
+        end_date,
+        tuple(sorted(stock_syms or [])),
+        tuple(),
     )
 
     if not all_data:

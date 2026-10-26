@@ -37,14 +37,17 @@ def _calc_option_payoff(
     """计算 OTM put 到期日赔付（仅内在价值，无时间价值）。
 
     Args:
-        drop: SPY 周期跌幅（正值，如 0.08 = 8%）
-        otm_threshold: OTM 虚值比例（如 0.05 = 5%）
-        cost: 周期权利金占组合比例（BS 公允价值或固定比例），已由调用方扣除
+        drop: 周期跌幅（**正值**，0.08 = 跌 8%）
+        otm_threshold: OTM 虚值比例（0.05 = 5%）
+        cost: 周期权利金（占组合比例）。**调用方已经扣除过，这里只做接口兼容，不再重复扣**
         vol: 未使用，保留接口兼容
         period_months: 未使用，保留接口兼容
 
     Returns:
-        对冲对组合的贡献（仅赔付部分，成本已由调用方扣除）。drop <= otm_threshold 时返回 0。
+        赔付占名义本金的比例。drop <= otm_threshold 时返回 0。
+
+    注意（2026-10-26 修）：原实现返回 (put_value - premium)/S0，而调用方在此之前
+    已经 `portfolio_value *= (1 - period_hedge_cost)`，等于把权利金扣了两次。
     """
     if drop <= otm_threshold:
         return 0.0  # 未触发，无赔付（成本已由调用方扣除）
@@ -55,9 +58,7 @@ def _calc_option_payoff(
 
     # 到期日 put 内在价值（欧式期权到期结算，无时间价值）
     put_value = max(K - S1, 0.0)
-
-    premium = cost * S0
-    return (put_value - premium) / S0
+    return put_value / S0
 
 
 def _bs_put_premium(
@@ -112,6 +113,7 @@ class BacktestEngine:
         hedge_monthly_cost: Optional[float] = None,
         hedge_otm_threshold: float = 0.05,
         hedge_leverage: float = 15.0,
+        hedge_notional: float = 1.0,
         hedge_vol: float = 0.20,
         use_bs_cost: bool = False,
         rebalance_freq: str = "M",
@@ -134,6 +136,9 @@ class BacktestEngine:
             hedge_otm_threshold: OTM put 虚值比例（如 0.05 = 5% OTM）
             hedge_leverage: 向后兼容参数，非线性赔付函数不依赖此值
             hedge_vol: BS 公式年化波动率（默认 20%，日频建议 30%）
+            hedge_notional: 对冲覆盖的名义本金比例（1.0=全组合；0.3=只保 30% 仓位）。
+                成本按 hedge_monthly_cost / BS 公式收取，赔付按 hedge_notional 缩放。
+                **成本名义必须等于赔付名义**，否则会凭空虚增收益。
             use_bs_cost: True=用 BS 公式动态计算权利金成本（更真实），False=用固定 hedge_monthly_cost
             rebalance_freq: 再平衡频率 "M"(月) / "W"(周) / "D"(日)
             delist_stale_days: None=现状（退市股冻在最后价）；N>0=序列真结束（全量最后一根 bar）
@@ -342,7 +347,7 @@ class BacktestEngine:
                             period_hedge_payoff = _calc_option_payoff(
                                 max_dd, hedge_otm_threshold, period_hedge_cost,
                                 vol=hedge_vol, period_months=period_months,
-                            )
+                            ) * hedge_notional
                             portfolio_value *= (1 + period_hedge_payoff)
                             hedge_payoffs.append({
                                 "date": rebal_date,
@@ -549,6 +554,7 @@ class BacktestEngine:
             hedge_lev = getattr(strategy, "hedge_leverage", 15.0)
             hedge_vol = getattr(strategy, "hedge_vol", 0.20)
             use_bs = getattr(strategy, "use_bs_cost", False)
+            hedge_notional = getattr(strategy, "hedge_notional", 1.0)
             rebal_freq = getattr(strategy, "rebalance_freq", "M")
             dd_brake = getattr(strategy, "portfolio_dd_brake", False)
             result = self.run(
@@ -558,6 +564,7 @@ class BacktestEngine:
                 hedge_leverage=hedge_lev,
                 hedge_vol=hedge_vol,
                 use_bs_cost=use_bs,
+                hedge_notional=hedge_notional,
                 rebalance_freq=rebal_freq,
                 portfolio_dd_brake=dd_brake,
                 dd_halve=getattr(strategy, "dd_halve", -0.15),

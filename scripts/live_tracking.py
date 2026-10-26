@@ -69,9 +69,12 @@ def _bar(weight: float, width: int = 16) -> str:
 
 
 # 影子模型：每月同时记录，3 个月后用实盘数据决定是否替换生产
+# 只保留跨窗口稳健的两个（2026-10-26 决定）：
+# - A：简单、长期正收益、2000 起 Calmar 0.14
+# - C：同族升级，四个窗口 Calmar 全部 ≥ A，回撤稳定在 −29%
+# 淘汰：双动量×满凯利（2000 起仅 0.6%、2008 段最差，好成绩只在 2006 后成立）
 SHADOW_MODELS = {
     "QQQ+择时": "QQQTimingStrategy",
-    "双动量×满凯利": "DualMomentumFullKellyStrategy",
     "QQQ+择时+波动目标": "VolTargetQQQStrategy",
 }
 
