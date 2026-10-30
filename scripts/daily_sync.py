@@ -1036,6 +1036,19 @@ def _main_body(args) -> None:
     # 月初飞书月报（每自然月第一次）
     maybe_send_monthly_report()
 
+    # ETF 份额（唯一有时间窗口的数据：交易所只给当日快照）
+    try:
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).parent / "fetch_etf_shares.py")],
+            capture_output=True, text=True, timeout=180,
+        )
+        tail = (proc.stdout or "").strip().splitlines()
+        logger.info("ETF 份额: " + (tail[-1] if tail else f"exit={proc.returncode}"))
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"ETF 份额采集失败: {e}")
+
     # 数据质量检查（critical 推飞书）
     run_data_quality_check()
 
