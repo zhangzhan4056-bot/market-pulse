@@ -209,7 +209,7 @@ def build_monthly_allocation(end: Optional[str] = None) -> dict:
     }
 
 
-def write_target_weights(alloc: dict) -> Path:
+def write_target_weights(alloc: dict, capital: float = 55000.0) -> Path:
     """把调仓单落到 data/target_weights/YYYY-MM-DD/。"""
     as_of = alloc["as_of"]
     strategy = alloc["strategy"]
@@ -219,6 +219,25 @@ def write_target_weights(alloc: dict) -> Path:
     brake_action = alloc["brake_action"]
     current_dd = alloc["current_dd"]
     name_map = alloc["name_map"]
+
+    # 按总资金算「买几股」，避免每次手动换算
+    from core.data.storage import DataStorage as _DS
+
+    _st = _DS()
+    last_px = {}
+    for sym in tiger_w:
+        try:
+            _d = _st.load(sym)
+            if _d is not None and not _d.empty:
+                last_px[sym] = float(_d["close"].iloc[-1])
+        except Exception:  # noqa: BLE001
+            pass
+    shares = {}
+    for sym, w in tiger_w.items():
+        px = last_px.get(sym)
+        if not px:
+            continue
+        shares[sym] = int((capital * w) // px)
 
     out_dir = Path(__file__).parent.parent / "data" / "target_weights" / as_of.strftime("%Y-%m-%d")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -234,6 +253,9 @@ def write_target_weights(alloc: dict) -> Path:
         },
         "max_weight": 1.0,
         "weights": {s: round(w, 4) for s, w in sorted(tiger_w.items(), key=lambda x: -x[1])},
+        "capital": capital,
+        "shares": shares,
+        "last_price": {k: round(v, 2) for k, v in last_px.items()},
         "cash_proxy": CASH_PROXY,
         "note": "权重按账户总资金缩放；SHY=闲钱现金代理",
     }
@@ -259,16 +281,29 @@ def write_target_weights(alloc: dict) -> Path:
     ]
     if brake_action != "none":
         md.append("- ⚠️ 已按当前回撤减仓，不要用上月满仓单覆盖")
-    md += ["", "## 老虎账户（今晚开盘后）", ""]
+    md += ["", "## 老虎账户（今晚开盘后）", "", f"按总资金 **${capital:,.0f}** 计算：", ""]
     for s, w in tiger_payload["weights"].items():
-        md.append(f"- {s}: {w:.1%}")
+        n = shares.get(s)
+        px = last_px.get(s)
+        if n is not None and px:
+            md.append(f"- {s}: {w:.1%} → **{n} 股**（约 ${n * px:,.0f}，参考价 ${px:.2f}）")
+        else:
+            md.append(f"- {s}: {w:.1%}")
     md += ["", "## 境内账户（次日开盘前）", ""]
     if domestic_w:
         for s, w in sorted(domestic_w.items(), key=lambda x: -x[1]):
             md.append(f"- {s} {name_map.get(s, s)}: {w:.1%}")
     else:
         md.append("- 无目标仓位，保持现金/货基")
-    md += ["", "## 执行检查", "", "- [ ] 两账户各自单票 ≤ 20%", "- [ ] 未配满部分进短债/货基（SHY 或境内货基）", "- [ ] 记录成交价到 data/live_trades.csv"]
+    md += [
+        "",
+        "## 执行检查",
+        "",
+        "- [ ] 先确认信号：SPY 12M > 0 且 QQQ 波动率未超目标（与上月对比）",
+        "- [ ] 只调整差异部分：权重变化 < 2% 可不动，避免无谓摩擦",
+        "- [ ] 用限价单，避开开盘前 15 分钟（价差最宽）",
+        "- [ ] 记录成交价到 data/live_trades.csv（否则下月无法算滑点）",
+    ]
     (out_dir / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
     print(f"已导出 → {out_dir}")
