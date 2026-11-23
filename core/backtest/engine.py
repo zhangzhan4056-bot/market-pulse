@@ -402,6 +402,7 @@ class BacktestEngine:
             cost = turnover * self.commission_rate
             portfolio_value *= (1 - cost)
 
+            prior_weights = current_weights   # 上一周期实际持有的权重（算区间收益必须用它）
             current_weights = new_weights
 
             # 再平衡后立即记录权益点（确保成本扣除和权重变化被捕捉）
@@ -419,10 +420,13 @@ class BacktestEngine:
             period_dates = trading_dates[period_mask]
 
             # 日频模式：period_dates 为空，直接计算再平衡日之间的收益
+            # ⚠️ 必须用 prior_weights（上一期持有），不能用刚算出的 new_weights：
+            # new_weights 是基于「截至 rebal_date 的收盘价」算的，再拿它去解释
+            # prev_rebal→rebal_date 这段收益就是前视（2026-11 发现并修复）
             if len(period_dates) == 0 and i > 0:
                 prev_rebal = rebalance_dates[i - 1]
                 daily_return = 0.0
-                for symbol, weight in current_weights.items():
+                for symbol, weight in prior_weights.items():
                     if weight == 0 or symbol not in asset_np:
                         continue
                     curr_price = _last_close(symbol, rebal_date)
