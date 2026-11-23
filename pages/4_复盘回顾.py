@@ -1837,9 +1837,18 @@ def _render_review_headline(opp_results: List[Dict], strat_results: Dict,
     )
 
 
+from app.components.data_freshness import render_data_status  # noqa: E402
+
+
 def main():
     st.title("  复盘回顾")
-    st.caption("双轨复盘：机会扫描分类准确性 + 策略推荐跑赢率 · 结论先行")
+    render_data_status("SPY")
+
+    st.caption("策略复盘：各策略历史表现与跑赢率 · 结论先行")
+
+    # 「机会扫描复盘」对应已废弃的选股路线（生产不选股），默认关闭：
+    # 既省掉每次进入页面的全市场回测，也避免两套结论打架。
+    SHOW_OPP_REVIEW = False
 
     dm = get_data_manager()
     horizon_days = render_sidebar()
@@ -1849,8 +1858,11 @@ def main():
         st.stop()
 
     # 先算两轨结果，才能给出总结论
-    with st.spinner("运行机会扫描回测..."):
-        opp_results = backtest_opportunities(dm, horizon_days=horizon_days)
+    if SHOW_OPP_REVIEW:
+        with st.spinner("运行机会扫描回测..."):
+            opp_results = backtest_opportunities(dm, horizon_days=horizon_days)
+    else:
+        opp_results = []
     with st.spinner("运行策略回测复盘..."):
         strat_results = backtest_strategy_rankings(dm, horizon_days=horizon_days)
 
@@ -1864,9 +1876,10 @@ def main():
     # 当前市场体制与策略推荐在 P2 顶部 / 主页，P4 只做历史复盘，不重复展示
 
     # ============================================================
-    # 区块 1: 机会扫描复盘
+    # 区块 1: 机会扫描复盘（已下线，见 SHOW_OPP_REVIEW）
     # ============================================================
-    render_opportunity_review(opp_results, horizon_days)
+    if SHOW_OPP_REVIEW:
+        render_opportunity_review(opp_results, horizon_days)
 
     st.divider()
 

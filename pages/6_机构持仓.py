@@ -507,6 +507,9 @@ def render_managers(storage, fetcher):
 
 # ── 主函数 ────────────────────────────────────────────────────
 
+from app.components.data_freshness import render_data_status  # noqa: E402
+
+
 def main():
     storage = get_storage()
     fetcher = get_fetcher()
@@ -542,6 +545,12 @@ def main():
 
     # ── 标题 ──
     st.title("  机构持仓跟踪")
+    render_data_status("SPY")
+    st.warning(
+        "**实验功能 · 未经验证**：13F 数据滞后 45 天，从未验证过对收益的贡献，仅供观察。",
+        icon="🧪",
+    )
+
     st.caption("SEC EDGAR 13-F 季度报告解析 · 顶级机构持仓变动 · 连续增持信号检测")
 
     # ── 总览结论（tabs 之前）────────────────────────────────

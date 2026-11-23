@@ -34,9 +34,7 @@ DEFAULT_SELECTED = {
     "双速趋势·12M+50日线",  # 趋势候选（分时段全胜）
     "QQQ+择时",            # 对照
     "满仓QQQ长期持有",      # 基准
-    "双动量策略",           # ETF 双动量
-    "双动量×凯利",          # 凯利配比
-    "凯利·70/30 CTA",       # 70% 凯利 + 30% CTA
+    "双动量×凯利",          # 凯利配比（双动量系列只留这个）
 }
 DEFAULT_START = datetime(2006, 1, 1)
 
@@ -614,6 +612,10 @@ def main():
     st.title("  策略回测")
     st.caption("策略发现与历史表现对比")
 
+    from app.components.data_freshness import ensure_fresh, render_data_status
+
+    render_data_status("SPY")
+
     if _MISSING_STRATEGIES:
         st.warning(
             "以下策略类在当前代码里找不到（已跳过，不影响其它策略）："
@@ -737,6 +739,13 @@ def main():
     refresh_data = refresh_data and _CAN_REFRESH
     use_cache = not (refresh_data and need_stocks)
     today_key = datetime.now().strftime("%Y-%m-%d")
+
+    # 兜底补数：打开页面就把 SPY/QQQ/SHY 补到最新交易日（缓存 30 分钟）
+    if refresh_data:
+        updated = ensure_fresh(["SPY", "QQQ", "SHY"])
+        if updated:
+            _load_all_assets_cached.clear()
+            _run_backtests_cached.clear()
 
     with st.spinner("计算回测中（首次约 5-20 秒，之后同一天秒开）…"):
         if use_cache:

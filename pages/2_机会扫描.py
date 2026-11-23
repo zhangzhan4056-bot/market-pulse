@@ -173,11 +173,22 @@ def _render_production_order():
     st.divider()
 
 
+from app.components.data_freshness import render_data_status  # noqa: E402
+
+
 def main():
     st.title("  全市场机会扫描")
-    st.caption("顶部=生产口径（最新调仓单）；下方=ETF 门槛8% 观察口径，两者独立")
+    render_data_status("SPY")
+
+    st.caption("生产口径 = 最新调仓单（唯一可执行的动作）；下方扫描仅为观察，不产生交易信号")
 
     _render_production_order()
+
+    # 「全市场机会扫描」属于旧的选股路线，生产已不选股。
+    # 保留代码备查，默认不再渲染，避免和调仓单打架。
+    SHOW_LEGACY_SCAN = False
+    if not SHOW_LEGACY_SCAN:
+        return
 
     dm = get_data_manager()
 

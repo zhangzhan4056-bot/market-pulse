@@ -373,6 +373,9 @@ def render_price_overlay(storage: DataStorage):
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
+from app.components.data_freshness import render_data_status  # noqa: E402
+
+
 def main():
     storage = get_signal_storage()
     price_storage = get_price_storage()

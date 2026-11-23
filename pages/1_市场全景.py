@@ -370,8 +370,13 @@ def _render_overview_strip(dm: DataManager):
         st.info(f"**行业冷热**：最热 {hot}　|　最弱 {cold}（按动量评分）")
 
 
+from app.components.data_freshness import render_data_status  # noqa: E402
+
+
 def main():
     st.title("  市场全景")
+    render_data_status("SPY")
+
     st.caption("大类资产实时行情与走势 · 先看总览，再看明细")
 
     dm = get_data_manager()

@@ -636,6 +636,13 @@ def main():
     # 风险预警横幅
     _render_alert_banner()
 
+    # 打开就补到最新交易日（只补 SPY/QQQ/SHY，缓存 30 分钟）
+    from app.components.data_freshness import ensure_fresh, render_data_status
+
+    render_data_status("SPY")
+    if ensure_fresh(["SPY", "QQQ", "SHY"]):
+        st.rerun()
+
     # 驾驶舱：第一屏回答「本月该做什么」
     _render_cockpit(dm)
 
