@@ -667,3 +667,80 @@ class ResidualMomentumStrategy(CoreSatelliteStrategy):
     def __init__(self, universe: Optional[PITUniverse] = None):
         super().__init__(universe)
         self.core_w = 0.0
+
+
+def _slice_prep(prep, when):
+    """把 prepare() 的 numpy 数组裁到 when 之前（LeaderMomentumStrategy 用）"""
+    t = np.datetime64(pd.Timestamp(when).to_datetime64())
+    closes, vols, n_bars, last = {}, {}, {}, {}
+    for sym, (dates, close, vol) in prep.items():
+        n = int(np.searchsorted(dates, t, side="right"))
+        if n == 0:
+            continue
+        closes[sym] = close[:n]
+        vols[sym] = vol[:n]
+        n_bars[sym] = n
+        last[sym] = dates[n - 1]
+    return closes, vols, n_bars, last
+
+
+class LeaderMomentumStrategy(YearlySP500PoolStrategy):
+    name = "动态龙头·成交额+动量"
+    description = "成交额前 40 里选 12-1 动量最强的 5 只；不写死任何公司"
+    category = "趋势动量"
+    rebalance_freq = "M"
+
+    size_pool: int = 40
+    top_n: int = 5
+    cap: float = 0.20
+    use_timing: bool = True
+
+    def __init__(self, universe=None):
+        # 父类 __init__ 会把 top_n 钉成 8、cap 钉成 0.20 —— 必须显式改回，
+        # 否则 P3 里跑的参数和论文/回测里的不一致（今晚第二次踩这个坑）
+        u = universe or PITUniverse(master=load_master(), snapshots=load_snapshots())
+        super().__init__(u)
+        self.size_pool = 40
+        self.top_n = 5
+        self.cap = 0.20
+        self.use_timing = True
+
+    def _generate_weights_fast(self, d):
+        closes, vols, n_bars, last = _slice_prep(self._prep, d)
+        pool = self._eligible_at(d, closes, vols, n_bars, last)
+        if not pool:
+            return {"SHY": 1.0}
+
+        # 第一步：规模代理 = 20 日平均成交额
+        size = {}
+        for s in pool:
+            c, v = closes.get(s), vols.get(s)
+            if c is None or v is None or len(c) < 21:
+                continue
+            size[s] = float(np.mean(c[-20:] * v[-20:]))
+        big = sorted(size.items(), key=lambda kv: -kv[1])[: self.size_pool]
+
+        # 第二步：12-1 动量
+        mom = {}
+        for s, _ in big:
+            c = closes[s]
+            if len(c) < 253:
+                continue
+            r = float(c[-21] / c[-252] - 1)   # 跳过最近一个月
+            if r > 0:
+                mom[s] = r
+        top = sorted(mom.items(), key=lambda kv: -kv[1])[: self.top_n]
+
+        weights = {}
+        if top:
+            w = 1.0 / len(top)
+            weights = {s: min(w, self.cap) for s, _ in top}
+
+        if self.use_timing:
+            spy = closes.get("SPY")
+            if spy is not None and len(spy) >= 252 and spy[-252] > 0 and spy[-1] / spy[-252] - 1 <= 0:
+                return {"SHY": 1.0}
+        used = sum(weights.values())
+        if used < 1.0 - 1e-9:
+            weights["SHY"] = weights.get("SHY", 0.0) + (1.0 - used)
+        return {k: v for k, v in weights.items() if v > 1e-6}

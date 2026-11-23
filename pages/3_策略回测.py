@@ -32,6 +32,9 @@ DEFAULT_SELECTED = {
     "QQQ+择时+波动目标",   # 生产
     "QQQ+择时",            # 对照
     "满仓QQQ长期持有",      # 基准
+    "双动量策略",           # ETF 双动量
+    "双动量×凯利",          # 凯利配比
+    "凯利·70/30 CTA",       # 70% 凯利 + 30% CTA
 }
 DEFAULT_START = datetime(2006, 1, 1)
 
@@ -72,6 +75,7 @@ _REGISTRY_SPEC = {
     "QQQ+择时+波动目标": "VolTargetQQQStrategy",
     "核心卫星·QQQ+残差动量": "CoreSatelliteStrategy",
     "残差动量·卫星": "ResidualMomentumStrategy",
+    "动态龙头·成交额+动量": "LeaderMomentumStrategy",
     "满仓QQQ长期持有": "QQQBuyHoldStrategy",
     "满仓SPY长期持有": "SPYBuyHoldStrategy",
     "风险平价策略": "RiskParityStrategy",
