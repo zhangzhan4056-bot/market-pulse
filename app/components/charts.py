@@ -119,6 +119,7 @@ def create_multi_line_chart(
     data: Dict[str, pd.DataFrame],
     title: str = "资产走势对比",
     normalize: bool = True,
+    rangeslider: bool = False,
 ) -> go.Figure:
     """创建多资产对比折线图
 
@@ -152,11 +153,25 @@ def create_multi_line_chart(
             )
         )
 
+    axes = dict(
+        rangeslider=dict(visible=True, thickness=0.08),
+        rangeselector=dict(
+            buttons=[
+                dict(count=1, label="1年", step="year", stepmode="backward"),
+                dict(count=3, label="3年", step="year", stepmode="backward"),
+                dict(count=5, label="5年", step="year", stepmode="backward"),
+                dict(step="all", label="全部"),
+            ],
+            font=dict(size=11),
+        ),
+    ) if rangeslider else {}
+
     fig.update_layout(
         title=title,
         xaxis_title="日期",
-        yaxis_title="涨跌幅 (%)" if normalize else "价格",
-        height=500,
+        yaxis_title="涨跌幅 (%)" if normalize else "净值",
+        xaxis=axes,
+        height=560,
         template="plotly_white",
         hovermode="x unified",
         legend=dict(

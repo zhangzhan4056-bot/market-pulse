@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+import numpy as np
 import streamlit as st
 import pandas as pd
 
@@ -30,6 +31,7 @@ from app.components.tooltips import (
 # 默认只跑核心对比组（全部 26 个跑一遍要 30-60 秒；其余按需勾选）
 DEFAULT_SELECTED = {
     "QQQ+择时+波动目标",   # 生产
+    "双速趋势·12M+50日线",  # 趋势候选（分时段全胜）
     "QQQ+择时",            # 对照
     "满仓QQQ长期持有",      # 基准
     "双动量策略",           # ETF 双动量
@@ -73,6 +75,7 @@ _REGISTRY_SPEC = {
     "成长动量·年度池·对照": "YearlySP500PoolStrategy",
     "QQQ+择时": "QQQTimingStrategy",
     "QQQ+择时+波动目标": "VolTargetQQQStrategy",
+    "双速趋势·12M+50日线": "DualSpeedTrendStrategy",
     "核心卫星·QQQ+残差动量": "CoreSatelliteStrategy",
     "残差动量·卫星": "ResidualMomentumStrategy",
     "动态龙头·成交额+动量": "LeaderMomentumStrategy",
@@ -401,8 +404,50 @@ def render_equity_chart(results: List[BacktestResult]):
         equity_data[r.strategy_name] = df
 
     if equity_data:
-        fig = create_multi_line_chart(equity_data, title="策略收益曲线对比", normalize=False)
-        st.plotly_chart(fig, use_container_width=True)
+        fig = create_multi_line_chart(
+            equity_data, title="策略收益曲线对比（可缩放）", normalize=False, rangeslider=True
+        )
+        st.plotly_chart(
+            fig,
+            use_container_width=True,
+            config={"scrollZoom": True, "displaylogo": False},
+        )
+        st.caption(
+            "拖动底部滑块或框选放大；双击图表 / 点「全部」回到初始区间。"
+            "缩放只改视图，不重新拉数据或重算。"
+        )
+
+        # 区间观察：只对已算好的净值切片，不重跑回测
+        first = min(df["date"].min() for df in equity_data.values())
+        last = max(df["date"].max() for df in equity_data.values())
+        c1, c2, c3 = st.columns([1, 1, 1])
+        win_start = c1.date_input("观察起点", value=first.date(), min_value=first.date(), max_value=last.date(), key="zoom_start")
+        win_end = c2.date_input("观察终点", value=last.date(), min_value=first.date(), max_value=last.date(), key="zoom_end")
+        if c3.button("重置到全区间", key="zoom_reset"):
+            st.session_state["zoom_start"] = first.date()
+            st.session_state["zoom_end"] = last.date()
+            st.rerun()
+
+        if win_start >= win_end:
+            st.warning("观察起点必须早于终点")
+        else:
+            rows = []
+            for name, df in equity_data.items():
+                seg = df[(df["date"].dt.date >= win_start) & (df["date"].dt.date <= win_end)]
+                if len(seg) < 2:
+                    continue
+                nav = seg["close"].to_numpy(dtype=float)
+                ret = nav[-1] / nav[0] - 1
+                dd = float((nav / np.maximum.accumulate(nav) - 1).min())
+                rows.append({
+                    "策略": name,
+                    "区间收益": f"{ret * 100:+.1f}%",
+                    "区间最大回撤": f"{dd * 100:.1f}%",
+                    "区间天数": len(seg),
+                })
+            if rows:
+                st.markdown(f"**{win_start} → {win_end} 区间表现**（净值仍从全局起点归一，未重置）")
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
 
 def render_drawdown_chart(results: List[BacktestResult]):

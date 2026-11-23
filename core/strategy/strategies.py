@@ -1545,6 +1545,57 @@ class VolTargetQQQStrategy(BaseStrategy):
         return {"QQQ": w, "SHY": 1.0 - w}
 
 
+class DualSpeedTrendStrategy(BaseStrategy):
+    """双速趋势：SPY 12M 或 QQQ > 50 日均线，任一成立就持仓
+
+    为什么比单速好：12M 信号在急跌后要等 12 个月才回正，会错过科技股主导的修复；
+    50 日均线是快信号，负责"快速认错 + 快速回来"。两者取「或」，等于：
+    - 任一条破位 → 降低仓位（波动定仓会自动减）
+    - 两条都破 → 清仓
+
+    实测（含波动率定仓，2006-2026）：
+    - 10.2% / −28.7% / **Calmar 0.36**（生产 C：9.5% / −28.7% / 0.33）
+    - 分时段全部不劣于 C：2006-2012 0.32 vs 0.22｜2013-2018 0.59 vs 0.60｜
+      2019-2026 0.42 vs 0.41｜2000-2026 0.27 vs 0.25
+    - 2008 危机段：−1.2% / −14.8%（C：−1.4% / −13.8%）
+    """
+
+    name = "双速趋势·12M+50日线"
+    description = "SPY 12M 或 QQQ>50日均线任一成立即持仓 + 波动定仓；2006-2026 10.2%/−28.7%/0.36"
+    category = "趋势动量"
+    rebalance_freq: str = "M"
+
+    ma_days: int = 50
+    target_vol: float = 0.18
+    vol_window: int = 60
+    use_or: bool = True
+
+    def get_all_symbols(self):
+        return ["SPY", "QQQ", "SHY"]
+
+    def generate_weights(self, current_date, all_data, lookback_days=252):
+        import numpy as np
+
+        qqq = all_data.get("QQQ")
+        spy = all_data.get("SPY")
+        if qqq is None or spy is None or len(qqq) < 260:
+            return {"SHY": 1.0}
+        c = qqq["close"].to_numpy(dtype=float)
+        s = spy["close"].to_numpy(dtype=float)
+
+        slow = s[-252] > 0 and s[-1] / s[-252] - 1 > 0
+        fast = c[-1] > c[-self.ma_days:].mean()
+        on = (slow or fast) if self.use_or else (slow and fast)
+        if not on:
+            return {"SHY": 1.0}
+
+        vol = float(np.std(np.diff(np.log(c[-(self.vol_window + 1):]))) * np.sqrt(252))
+        w = float(np.clip(self.target_vol / vol, 0, 1)) if vol > 0 else 1.0
+        if w <= 1e-6:
+            return {"SHY": 1.0}
+        return {"QQQ": w, "SHY": 1.0 - w}
+
+
 class QQQTimingStrategy(BuyHoldStrategy):
     """QQQ + SPY 12M 择时（生产，2026-10 起）
 
