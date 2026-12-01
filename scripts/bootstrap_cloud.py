@@ -35,9 +35,12 @@ def build(db_path: Path = DB) -> float:
     con = sqlite3.connect(str(tmp))
     con.execute("PRAGMA journal_mode=OFF")
     con.execute("PRAGMA synchronous=OFF")
+    # 表结构必须和 core/data/storage.py 完全一致（含 updated_at），
+    # 否则后续 storage.save() 会报 "no column named updated_at"
     con.execute(
-        "CREATE TABLE price_daily (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, "
-        "close REAL, volume REAL, source TEXT, PRIMARY KEY (symbol, date))"
+        "CREATE TABLE price_daily (symbol TEXT NOT NULL, date TEXT NOT NULL, "
+        "open REAL, high REAL, low REAL, close REAL, volume REAL, source TEXT, "
+        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (symbol, date))"
     )
     px2 = px.copy()
     px2["date"] = px2["date"].dt.strftime("%Y-%m-%d")
@@ -47,7 +50,7 @@ def build(db_path: Path = DB) -> float:
     )
     con.execute(
         "CREATE TABLE macro_daily (indicator TEXT, date TEXT, value REAL, source TEXT, "
-        "PRIMARY KEY (indicator, date))"
+        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (indicator, date))"
     )
     mc2 = mc.copy()
     mc2["date"] = mc2["date"].dt.strftime("%Y-%m-%d")
