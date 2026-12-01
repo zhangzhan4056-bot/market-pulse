@@ -61,3 +61,5 @@ data/research/backfill_state.json
 data/sweep_growth*.csv
 # launchd 配置含飞书 webhook，只保留 .example 模板
 scripts/com.market-pulse.daily-sync.plist
+# 每周数据库备份（每个 500MB+，绝不入库）
+data/backups/
